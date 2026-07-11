@@ -2,6 +2,8 @@ package update
 
 import (
 	"path/filepath"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 // Tools is the static registry of managed tools that can be checked for updates.
@@ -14,18 +16,29 @@ import (
 // On platforms where Homebrew is available, the executor selects brew only
 // when Homebrew confirms it owns the specific tool. Otherwise this field is
 // the fallback strategy.
-var Tools = []ToolInfo{
-	{
-		Name:          "gentle-ai",
-		Owner:         "Gentleman-Programming",
-		Repo:          "gentle-ai",
-		DetectCmd:     nil, // version comes from build-time ldflags (app.Version)
-		VersionPrefix: "v",
-		// gentle-ai: Homebrew when the package is brew-owned, binary release download otherwise.
-		// Windows self-upgrade uses the PowerShell installer so the running binary can exit before replacement.
-		InstallMethod: InstallBinary,
-	},
-	{
+var Tools = buildTools()
+
+// buildTools constructs the tool registry. The gentle-ai self-update entry is
+// only included when brand.SelfUpdateEnabled is true, so downstream builds
+// that neutralize self-update (see internal/brand) never surface or act on a
+// gentle-ai self-update result.
+func buildTools() []ToolInfo {
+	tools := []ToolInfo{}
+
+	if brand.SelfUpdateEnabled {
+		tools = append(tools, ToolInfo{
+			Name:          "gentle-ai",
+			Owner:         "Gentleman-Programming",
+			Repo:          "gentle-ai",
+			DetectCmd:     nil, // version comes from build-time ldflags (app.Version)
+			VersionPrefix: "v",
+			// gentle-ai: Homebrew when the package is brew-owned, binary release download otherwise.
+			// Windows self-upgrade uses the PowerShell installer so the running binary can exit before replacement.
+			InstallMethod: InstallBinary,
+		})
+	}
+
+	tools = append(tools, []ToolInfo{{
 		Name:              "engram",
 		Owner:             "Gentleman-Programming",
 		Repo:              "engram",
@@ -55,46 +68,49 @@ var Tools = []ToolInfo{
 			return paths
 		},
 	},
-	{
-		Name:          "gga",
-		Owner:         "Gentleman-Programming",
-		Repo:          "gentleman-guardian-angel",
-		DetectCmd:     []string{"gga", "--version"},
-		VersionPrefix: "v",
-		// gga: Homebrew when the package is brew-owned, install.sh script elsewhere.
-		// GGA does not publish pre-built release binary assets — only source archives.
-		// Using InstallScript runs curl | bash via the project's install.sh.
-		InstallMethod: InstallScript,
-		// FallbackPaths covers the Windows stale-PATH scenario: gga installs a
-		// PowerShell shim to ~/bin/gga.ps1, and the bash script to ~/.local/bin/gga.
-		// Both locations may not be in PATH immediately after install.
-		FallbackPaths: func(homeDir, localAppData string) []string {
-			var paths []string
-			if homeDir != "" {
-				// Windows: ~/bin/gga.ps1 (PowerShell shim, callable as "gga" in PS)
-				paths = append(paths, filepath.Join(homeDir, "bin", "gga.ps1"))
-				// Linux/macOS: ~/.local/bin/gga
-				paths = append(paths, filepath.Join(homeDir, ".local", "bin", "gga"))
-				// Linux/macOS: ~/bin/gga
-				paths = append(paths, filepath.Join(homeDir, "bin", "gga"))
-			}
-			return paths
+		{
+			Name:          "gga",
+			Owner:         "Gentleman-Programming",
+			Repo:          "gentleman-guardian-angel",
+			DetectCmd:     []string{"gga", "--version"},
+			VersionPrefix: "v",
+			// gga: Homebrew when the package is brew-owned, install.sh script elsewhere.
+			// GGA does not publish pre-built release binary assets — only source archives.
+			// Using InstallScript runs curl | bash via the project's install.sh.
+			InstallMethod: InstallScript,
+			// FallbackPaths covers the Windows stale-PATH scenario: gga installs a
+			// PowerShell shim to ~/bin/gga.ps1, and the bash script to ~/.local/bin/gga.
+			// Both locations may not be in PATH immediately after install.
+			FallbackPaths: func(homeDir, localAppData string) []string {
+				var paths []string
+				if homeDir != "" {
+					// Windows: ~/bin/gga.ps1 (PowerShell shim, callable as "gga" in PS)
+					paths = append(paths, filepath.Join(homeDir, "bin", "gga.ps1"))
+					// Linux/macOS: ~/.local/bin/gga
+					paths = append(paths, filepath.Join(homeDir, ".local", "bin", "gga"))
+					// Linux/macOS: ~/bin/gga
+					paths = append(paths, filepath.Join(homeDir, "bin", "gga"))
+				}
+				return paths
+			},
 		},
-	},
-	{
-		Name:          "opencode-subagent-statusline",
-		Owner:         "Joaquinvesapa",
-		Repo:          "sub-agent-statusline",
-		VersionPrefix: "v",
-		InstallMethod: InstallOpenCodePlugin,
-		NpmPackage:    "opencode-subagent-statusline",
-	},
-	{
-		Name:          "opencode-sdd-engram-manage",
-		Owner:         "j0k3r-dev-rgl",
-		Repo:          "sdd-engram-plugin",
-		VersionPrefix: "v",
-		InstallMethod: InstallOpenCodePlugin,
-		NpmPackage:    "opencode-sdd-engram-manage",
-	},
+		{
+			Name:          "opencode-subagent-statusline",
+			Owner:         "Joaquinvesapa",
+			Repo:          "sub-agent-statusline",
+			VersionPrefix: "v",
+			InstallMethod: InstallOpenCodePlugin,
+			NpmPackage:    "opencode-subagent-statusline",
+		},
+		{
+			Name:          "opencode-sdd-engram-manage",
+			Owner:         "j0k3r-dev-rgl",
+			Repo:          "sdd-engram-plugin",
+			VersionPrefix: "v",
+			InstallMethod: InstallOpenCodePlugin,
+			NpmPackage:    "opencode-sdd-engram-manage",
+		},
+	}...)
+
+	return tools
 }
