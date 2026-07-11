@@ -12,6 +12,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/internal/agents/codex"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
@@ -338,6 +339,46 @@ func TestExecutePlanReportsManualCleanupForNonEmptyDirectory(t *testing.T) {
 	}
 	if !strings.Contains(result.ManualActions[0], nonEmptyDir) {
 		t.Fatalf("manual action should mention %q, got %q", nonEmptyDir, result.ManualActions[0])
+	}
+}
+
+// TestCompleteUninstallManualActionMentionsBrandCLIName verifies the
+// "remove the executable" manual action tells the user to look up the
+// currently-typed binary name, not the upstream literal.
+func TestCompleteUninstallManualActionMentionsBrandCLIName(t *testing.T) {
+	homeDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	svc, err := NewService(homeDir, workspaceDir, "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	svc.snapshotter = stubSnapshotter{}
+	svc.now = func() time.Time { return time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC) }
+
+	result, err := svc.CompleteUninstall()
+	if err != nil {
+		t.Fatalf("CompleteUninstall() error = %v", err)
+	}
+
+	want := "$(which " + brand.CLIName + ")"
+	found := false
+	for _, action := range result.ManualActions {
+		if strings.Contains(action, want) {
+			found = true
+			// The prose must use the BIP display name, not leak the upstream
+			// "gentle-ai" identity, and must stay consistent with the bip-ai
+			// executable the command targets.
+			if !strings.Contains(action, brand.DisplayName) {
+				t.Errorf("manual action should mention display name %q, got %q", brand.DisplayName, action)
+			}
+			if strings.Contains(action, "gentle-ai") {
+				t.Errorf("manual action must not leak upstream identity %q, got %q", "gentle-ai", action)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("ManualActions should contain a message with %q, got %v", want, result.ManualActions)
 	}
 }
 

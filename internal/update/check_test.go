@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/system"
 )
 
@@ -1008,7 +1009,7 @@ func TestUpdateHint(t *testing.T) {
 			name:    "gentle-ai macOS non-brew",
 			tool:    ToolInfo{Name: "gentle-ai"},
 			profile: system.PlatformProfile{OS: "darwin", PackageManager: "brew"},
-			want:    "gentle-ai upgrade (downloads pre-built binary)",
+			want:    brand.CLIName + " upgrade (downloads pre-built binary)",
 		},
 		{
 			name:    "gentle-ai linux",
@@ -1033,19 +1034,19 @@ func TestUpdateHint(t *testing.T) {
 			name:    "engram macOS non-brew",
 			tool:    ToolInfo{Name: "engram"},
 			profile: system.PlatformProfile{OS: "darwin", PackageManager: "brew"},
-			want:    "gentle-ai upgrade (downloads pre-built binary)",
+			want:    brand.CLIName + " upgrade (downloads pre-built binary)",
 		},
 		{
 			name:    "engram linux",
 			tool:    ToolInfo{Name: "engram"},
 			profile: system.PlatformProfile{OS: "linux", PackageManager: "apt"},
-			want:    "gentle-ai upgrade (downloads pre-built binary)",
+			want:    brand.CLIName + " upgrade (downloads pre-built binary)",
 		},
 		{
 			name:    "engram windows",
 			tool:    ToolInfo{Name: "engram"},
 			profile: system.PlatformProfile{OS: "windows", PackageManager: "winget"},
-			want:    "gentle-ai upgrade (downloads pre-built binary)",
+			want:    brand.CLIName + " upgrade (downloads pre-built binary)",
 		},
 		{
 			name:          "gga macOS brew-owned",

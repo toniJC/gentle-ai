@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 func TestHelpContainsAllCommands(t *testing.T) {
@@ -79,5 +81,30 @@ func TestHelpCommandsHeadingIsAligned(t *testing.T) {
 	printHelp(&buf, "v1.2.3")
 	if !strings.Contains(buf.String(), "\nCOMMANDS\n  install") {
 		t.Fatalf("help output has inconsistent command indentation:\n%s", buf.String())
+	}
+}
+
+// TestHelpUsesBrandCLIName verifies the help heredoc routes its typed-command
+// tokens (header, USAGE lines, closing "Run '<cli> help'") through
+// brand.CLIName/brand.DisplayName, while leaving the doc URL untouched.
+func TestHelpUsesBrandCLIName(t *testing.T) {
+	var buf bytes.Buffer
+	printHelp(&buf, "v1.2.3")
+	output := buf.String()
+
+	if !strings.Contains(output, brand.DisplayName) {
+		t.Errorf("help header should contain brand.DisplayName %q", brand.DisplayName)
+	}
+	if !strings.Contains(output, "USAGE\n  "+brand.CLIName+"                     Launch interactive TUI") {
+		t.Errorf("help USAGE line 1 should route through brand.CLIName %q:\n%s", brand.CLIName, output)
+	}
+	if !strings.Contains(output, brand.CLIName+" <command> [flags]") {
+		t.Errorf("help USAGE line 2 should route through brand.CLIName %q:\n%s", brand.CLIName, output)
+	}
+	if !strings.Contains(output, "Run '"+brand.CLIName+" help' for this message.") {
+		t.Errorf("help closing line should route through brand.CLIName %q:\n%s", brand.CLIName, output)
+	}
+	if !strings.Contains(output, "Documentation: https://github.com/Gentleman-Programming/gentle-ai") {
+		t.Errorf("doc URL must remain untouched (out of rename scope):\n%s", output)
 	}
 }

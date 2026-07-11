@@ -3,14 +3,16 @@ package app
 import (
 	"fmt"
 	"io"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 func printHelp(w io.Writer, version string) {
-	fmt.Fprintf(w, `gentle-ai — Gentle-AI: Ecosystem, Frameworks, Workflows (%s)
+	fmt.Fprintf(w, brand.CLIName+` — `+brand.DisplayName+`: Ecosystem, Frameworks, Workflows (%s)
 
 USAGE
-  gentle-ai                     Launch interactive TUI
-  gentle-ai <command> [flags]
+  `+brand.CLIName+`                     Launch interactive TUI
+  `+brand.CLIName+` <command> [flags]
 
 COMMANDS
   install      Configure AI coding agents on this machine
@@ -50,7 +52,7 @@ COMPATIBILITY COMMANDS
 FLAGS
   --help, -h    Show global help; every review subcommand also supports help
 
-Run 'gentle-ai help' for this message.
+Run '`+brand.CLIName+` help' for this message.
 Documentation: https://github.com/Gentleman-Programming/gentle-ai
 `, version)
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/internal/agents/codex"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
@@ -1701,6 +1702,29 @@ func TestRenderSyncReportIncludesManagedActions(t *testing.T) {
 	// Must list the agents involved.
 	if !containsAny(report, "opencode") {
 		t.Errorf("RenderSyncReport() should list agents; got:\n%s", report)
+	}
+}
+
+// TestRenderSyncReportHeadlinesUseBrandCLIName verifies the three
+// RenderSyncReport headline strings (no-op, dry-run, executed) route the
+// typed command through brand.CLIName.
+func TestRenderSyncReportHeadlinesUseBrandCLIName(t *testing.T) {
+	cases := []struct {
+		name   string
+		result SyncResult
+		want   string
+	}{
+		{"no-op", SyncResult{NoOp: true}, brand.CLIName + " sync — no managed sync actions needed"},
+		{"dry-run", SyncResult{DryRun: true}, brand.CLIName + " sync — dry-run"},
+		{"executed", SyncResult{}, brand.CLIName + " sync — managed sync executed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			report := RenderSyncReport(tc.result)
+			if !strings.Contains(report, tc.want) {
+				t.Errorf("RenderSyncReport() should contain %q, got:\n%s", tc.want, report)
+			}
+		})
 	}
 }
 

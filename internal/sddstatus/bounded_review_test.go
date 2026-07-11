@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/reviewtransaction"
 )
 
@@ -383,7 +384,7 @@ func TestResolveStartsBoundedReviewBeforeFinalVerification(t *testing.T) {
 		t.Fatalf("without transaction verify=%q next=%q, want blocked/review", status.Dependencies.Verify, status.NextRecommended)
 	}
 	dispatcher := RenderDispatcherMarkdown(status)
-	for _, want := range []string{"### Next Review Operation", "gentle-ai review start", "gentle-ai review finalize", "gentle-ai review validate --gate post-apply", "reconcile existing terminal mirrors"} {
+	for _, want := range []string{"### Next Review Operation", brand.CLIName + " review start", brand.CLIName + " review finalize", brand.CLIName + " review validate --gate post-apply", "reconcile existing terminal mirrors"} {
 		if !strings.Contains(dispatcher, want) {
 			t.Fatalf("dispatcher missing %q:\n%s", want, dispatcher)
 		}

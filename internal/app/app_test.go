@@ -16,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gentleman-programming/gentle-ai/internal/agents/codex"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 	"github.com/gentleman-programming/gentle-ai/internal/planner"
 	"github.com/gentleman-programming/gentle-ai/internal/state"
@@ -1247,8 +1248,8 @@ func TestVersionBeforeSystemGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("version should not fail: %v", err)
 	}
-	if !strings.Contains(buf.String(), "gentle-ai") {
-		t.Error("version output should contain 'gentle-ai'")
+	if !strings.Contains(buf.String(), brand.CLIName) {
+		t.Errorf("version output should contain %q", brand.CLIName)
 	}
 }
 
@@ -1280,8 +1281,21 @@ func TestUnknownCommandSuggestsHelp(t *testing.T) {
 	if err == nil {
 		t.Fatal("unknown command should return error")
 	}
-	if !strings.Contains(err.Error(), "gentle-ai help") {
-		t.Error("unknown command error should suggest 'gentle-ai help'")
+	if !strings.Contains(err.Error(), brand.CLIName+" help") {
+		t.Errorf("unknown command error should suggest '%s help'", brand.CLIName)
+	}
+}
+
+// TestRunSkillRegistryUsageMentionsCLIName verifies that the skill-registry
+// usage error routes the typed command through brand.CLIName.
+func TestRunSkillRegistryUsageMentionsCLIName(t *testing.T) {
+	var buf bytes.Buffer
+	err := RunArgs([]string{"skill-registry"}, &buf)
+	if err == nil {
+		t.Fatal("skill-registry with no subcommand should return error")
+	}
+	if !strings.Contains(err.Error(), brand.CLIName+" skill-registry") {
+		t.Errorf("usage error should contain '%s skill-registry', got: %v", brand.CLIName, err)
 	}
 }
 
