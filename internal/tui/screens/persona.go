@@ -8,13 +8,14 @@ import (
 )
 
 func PersonaOptions() []model.PersonaID {
-	return []model.PersonaID{model.PersonaGentleman, model.PersonaGentlemanNeutralArtifacts, model.PersonaNeutral, model.PersonaCustom}
+	return []model.PersonaID{model.PersonaGentleman, model.PersonaGentlemanNeutralArtifacts, model.PersonaNeutral, model.PersonaBipper, model.PersonaCustom}
 }
 
 var personaDescriptions = map[model.PersonaID]string{
 	model.PersonaGentleman:                 "Managed Gentleman persona with teaching-first guidance",
 	model.PersonaGentlemanNeutralArtifacts: "Gentleman conversation with English technical artifacts and comments in context language",
 	model.PersonaNeutral:                   "Managed neutral persona with the same guidance and less regional tone",
+	model.PersonaBipper:                    "Managed Bipper persona: direct, exacting senior-architect tone, no condescension",
 	model.PersonaCustom:                    "Do not install a managed persona; choose themes/logo on the next screens",
 }
 

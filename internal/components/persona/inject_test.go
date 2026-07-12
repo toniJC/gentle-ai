@@ -284,6 +284,56 @@ func TestInjectClaudeGentlemanReturnsAllFiles(t *testing.T) {
 	}
 }
 
+// TestInjectClaudeBipperReusesGentlemanOutputStyle pins T4.5/T4.6 (design §3,
+// spec R2 [VERIFY@apply]): Bipper is gentleman-class and must write the
+// output-style overlay + settings merge exactly like PersonaGentleman does —
+// there is no dedicated output-style-bipper.md in v1.
+func TestInjectClaudeBipperReusesGentlemanOutputStyle(t *testing.T) {
+	home := t.TempDir()
+
+	result, err := Inject(home, claudeAdapter(), model.PersonaBipper)
+	if err != nil {
+		t.Fatalf("Inject() error = %v", err)
+	}
+	if !result.Changed {
+		t.Fatalf("Inject() changed = false")
+	}
+
+	claudeMD := filepath.Join(home, ".claude", "CLAUDE.md")
+	content, err := os.ReadFile(claudeMD)
+	if err != nil {
+		t.Fatalf("ReadFile(CLAUDE.md) error = %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "<!-- gentle-ai:persona -->") {
+		t.Fatal("CLAUDE.md missing open marker for persona")
+	}
+	if !strings.Contains(text, "Persona Voice") {
+		t.Fatal("CLAUDE.md residual persona section missing the 'Persona Voice' pointer to the output style")
+	}
+
+	outputStylePath := filepath.Join(home, ".claude", "output-styles", "gentleman.md")
+	outputStyle, err := os.ReadFile(outputStylePath)
+	if err != nil {
+		t.Fatalf("ReadFile(gentleman.md output-style) error = %v — Bipper must reuse the gentleman-class output-style overlay", err)
+	}
+	if len(outputStyle) == 0 {
+		t.Fatal("gentleman.md output-style is empty for Bipper persona")
+	}
+
+	settingsJSON, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatalf("ReadFile(settings.json) error = %v", err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(settingsJSON, &settings); err != nil {
+		t.Fatalf("json.Unmarshal(settings.json) error = %v", err)
+	}
+	if settings["outputStyle"] != "Gentleman" {
+		t.Fatalf("settings.json outputStyle = %v, want %q (Bipper reuses the Gentleman label per design decision)", settings["outputStyle"], "Gentleman")
+	}
+}
+
 func TestInjectClaudeNeutralWritesResidualPersonaWithoutRegionalLanguage(t *testing.T) {
 	home := t.TempDir()
 
@@ -2078,6 +2128,54 @@ func TestPersonaContentHermesCustom(t *testing.T) {
 	content := personaContent(model.AgentHermes, model.PersonaCustom, false)
 	if content != "" {
 		t.Fatalf("personaContent(hermes, custom) = %q, want empty string", content)
+	}
+}
+
+// TestIsGentlemanConversationPersonaIncludesBipper pins T4.4: Bipper is a
+// gentleman-class conversational persona (Castilian-neutral, direct tone) and
+// must take the gentleman-class branch at every isGentlemanConversationPersona
+// call site (output-style write, agent overlay, residual cleanup guard, etc.).
+func TestIsGentlemanConversationPersonaIncludesBipper(t *testing.T) {
+	if !isGentlemanConversationPersona(model.PersonaBipper) {
+		t.Fatal("isGentlemanConversationPersona(PersonaBipper) = false, want true")
+	}
+	if isGentlemanConversationPersona(model.PersonaNeutral) {
+		t.Fatal("isGentlemanConversationPersona(PersonaNeutral) = true, want false (regression guard)")
+	}
+}
+
+// TestPersonaContentBipperGeneric pins T4.5: personaContent must dispatch
+// PersonaBipper to a dedicated bipperPersonaContent asset, distinct from the
+// generic Gentleman asset, for agents with no Bipper-specific variant.
+func TestPersonaContentBipperGeneric(t *testing.T) {
+	content := personaContent(model.AgentGeminiCLI, model.PersonaBipper, false)
+	if content == "" {
+		t.Fatal("personaContent(gemini, bipper) returned empty string")
+	}
+	gentleman := assets.MustRead("generic/persona-gentleman.md")
+	if content == gentleman {
+		t.Fatal("personaContent(gemini, bipper) is byte-identical to the generic Gentleman asset — Bipper-specific asset not used")
+	}
+	generic := assets.MustRead("generic/persona-bipper.md")
+	if content != generic {
+		t.Fatal("personaContent(gemini, bipper) does not return generic/persona-bipper.md for an agent without a dedicated Bipper asset")
+	}
+}
+
+// TestPersonaContentBipperClaude pins T4.5: Claude has a dedicated Bipper
+// asset, distinct from the generic fallback.
+func TestPersonaContentBipperClaude(t *testing.T) {
+	content := personaContent(model.AgentClaudeCode, model.PersonaBipper, false)
+	if content == "" {
+		t.Fatal("personaContent(claude, bipper) returned empty string")
+	}
+	claudeAsset := assets.MustRead("claude/persona-bipper.md")
+	if content != claudeAsset {
+		t.Fatal("personaContent(claude, bipper) does not return claude/persona-bipper.md")
+	}
+	generic := assets.MustRead("generic/persona-bipper.md")
+	if content == generic {
+		t.Fatal("personaContent(claude, bipper) is byte-identical to the generic asset — Claude-specific asset not used")
 	}
 }
 

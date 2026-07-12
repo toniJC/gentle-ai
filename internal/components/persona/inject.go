@@ -489,7 +489,7 @@ func shouldStripManagedLegacyPersona(existing string) bool {
 }
 
 func isGentlemanConversationPersona(persona model.PersonaID) bool {
-	return persona == model.PersonaGentleman || persona == model.PersonaGentlemanNeutralArtifacts
+	return persona == model.PersonaGentleman || persona == model.PersonaGentlemanNeutralArtifacts || persona == model.PersonaBipper
 }
 
 // residualChannel reports whether the adapter already delivers tone/language/
@@ -510,6 +510,8 @@ func personaContent(agent model.AgentID, persona model.PersonaID, residualConten
 		return neutralPersonaContent(agent, residualContentAvailable)
 	case model.PersonaCustom:
 		return ""
+	case model.PersonaBipper:
+		return bipperPersonaContent(agent)
 	default:
 		return gentlemanPersonaContent(agent)
 	}
@@ -546,6 +548,19 @@ func gentlemanPersonaContent(agent model.AgentID) string {
 		return assets.MustRead("hermes/persona-gentleman.md")
 	default:
 		return assets.MustRead("generic/persona-gentleman.md")
+	}
+}
+
+// bipperPersonaContent returns the persona asset for the given agent when
+// PersonaBipper is active. Mirrors gentlemanPersonaContent's per-agent
+// dispatch: agents with an authored Bipper-specific variant get it, everyone
+// else falls through to the generic Bipper asset.
+func bipperPersonaContent(agent model.AgentID) string {
+	switch agent {
+	case model.AgentClaudeCode:
+		return assets.MustRead("claude/persona-bipper.md")
+	default:
+		return assets.MustRead("generic/persona-bipper.md")
 	}
 }
 

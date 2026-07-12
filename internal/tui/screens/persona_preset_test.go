@@ -21,6 +21,37 @@ func TestRenderPersonaClarifiesCustomKeepsExistingPersona(t *testing.T) {
 	}
 }
 
+// TestPersonaOptionsIncludesBipper pins T4.3: PersonaBipper must be part of the
+// closed-list wizard options, selectable alongside the existing personas.
+func TestPersonaOptionsIncludesBipper(t *testing.T) {
+	found := false
+	for _, p := range PersonaOptions() {
+		if p == model.PersonaBipper {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("PersonaOptions() = %v, want it to include %q", PersonaOptions(), model.PersonaBipper)
+	}
+}
+
+// TestRenderPersonaShowsBipperOption pins T4.3: the TUI wizard must render
+// "Bipper" as a selectable option with a non-empty description.
+func TestRenderPersonaShowsBipperOption(t *testing.T) {
+	out := RenderPersona(model.PersonaBipper, 0)
+
+	if !strings.Contains(out, "bipper") {
+		t.Fatalf("RenderPersona missing bipper option; output:\n%s", out)
+	}
+	if personaDescriptions[model.PersonaBipper] == "" {
+		t.Fatal("personaDescriptions missing entry for PersonaBipper")
+	}
+	if !strings.Contains(out, personaDescriptions[model.PersonaBipper]) {
+		t.Fatalf("RenderPersona missing Bipper description; output:\n%s", out)
+	}
+}
+
 func TestRenderPresetClarifiesCustomManualSelection(t *testing.T) {
 	out := RenderPreset(model.PresetCustom, 3)
 

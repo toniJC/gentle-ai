@@ -523,6 +523,32 @@ func TestGoldenPersona_Claude_Neutral(t *testing.T) {
 	assertGolden(t, "persona-claude-neutral-outputstyle.golden", outputStyle)
 }
 
+// TestGoldenPersona_Claude_Bipper pins T4.6: Bipper's CLAUDE.md residual
+// section content, while reusing the SAME gentleman output-style/settings
+// goldens (design decision — no dedicated output-style-bipper.md in v1).
+func TestGoldenPersona_Claude_Bipper(t *testing.T) {
+	home := t.TempDir()
+
+	result, err := persona.Inject(home, claudeAdapter(), model.PersonaBipper)
+	if err != nil {
+		t.Fatalf("persona.Inject(claude, bipper) error = %v", err)
+	}
+	if !result.Changed {
+		t.Fatalf("persona.Inject(claude, bipper) changed = false")
+	}
+
+	claudeMD := readTestFile(t, filepath.Join(home, ".claude", "CLAUDE.md"))
+	assertGolden(t, "persona-claude-bipper.golden", claudeMD)
+
+	// Reuses the gentleman-class output-style overlay and settings value —
+	// same golden files as TestGoldenPersona_Claude_Gentleman, not new ones.
+	outputStyle := readTestFile(t, filepath.Join(home, ".claude", "output-styles", "gentleman.md"))
+	assertGolden(t, "persona-claude-gentleman-outputstyle.golden", outputStyle)
+
+	settingsJSON := readTestFile(t, filepath.Join(home, ".claude", "settings.json"))
+	assertGolden(t, "persona-claude-gentleman-settings.golden", settingsJSON)
+}
+
 func TestGoldenPersona_OpenCode_Gentleman(t *testing.T) {
 	home := t.TempDir()
 

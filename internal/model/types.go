@@ -96,6 +96,7 @@ const (
 	PersonaGentlemanNeutralArtifacts PersonaID = "gentleman-neutral-artifacts"
 	PersonaNeutral                   PersonaID = "neutral"
 	PersonaCustom                    PersonaID = "custom"
+	PersonaBipper                    PersonaID = "bipper"
 )
 
 // SystemPromptStrategy defines how an agent's system prompt file is managed.
