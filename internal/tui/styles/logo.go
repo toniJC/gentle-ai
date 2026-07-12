@@ -6,7 +6,9 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// logoLines contains the ASCII art for the Gentle-AI neon rose logo.
+// logoLines contains the ASCII art for the welcome-screen banner. The art
+// itself is unchanged from upstream; only its rendered colors (see
+// gradientColors below) carry the BIP Agent brand identity.
 var logoLines = []string{
 	"             ⣠⣾⣷⣶⣦⣤⣤⣄⣠⣄⣀  ⢀⣀⣀",
 	"          ⢀⣴⣿⣿⠿⣋⣭⣭⣯⣭⣍⣭⣿⣟⠛⠛⠿⠿⣿⣷⣄",
@@ -29,13 +31,14 @@ var logoLines = []string{
 }
 
 // gradientColors defines the top-to-bottom gradient for the logo.
-// Distributed across rows: neon rose → lavender → blue → teal → green.
+// Distributed across rows using the BIP Agent brand palette (design v2 §8 /
+// spec R4): navy primary fading through the supporting greys to the red
+// accent.
 var gradientColors = []lipgloss.Color{
-	ColorMauve,    // band 1
-	ColorLavender, // band 2
-	ColorBlue,     // band 3
-	ColorTeal,     // band 4
-	ColorGreen,    // band 5
+	ColorBIPNavy,       // band 1
+	ColorBIPGreyMedium, // band 2
+	ColorBIPGreyLight,  // band 3
+	ColorBIPRed,        // band 4
 }
 
 // RenderLogo returns the ASCII logo with a top-to-bottom gradient.

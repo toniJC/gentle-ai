@@ -165,6 +165,28 @@ func TestBrandConstants(t *testing.T) {
 	}
 }
 
+// TestPaletteConstants pins the BIP Agent visual identity palette (banner
+// gradient, TUI accents) declared in brand.go. See design v2 §8 / spec R4.
+func TestPaletteConstants(t *testing.T) {
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"ColorNavy", ColorNavy, "#0C2340"},
+		{"ColorRed", ColorRed, "#DA291C"},
+		{"ColorGreyLight", ColorGreyLight, "#C8D0DA"},
+		{"ColorGreyMedium", ColorGreyMedium, "#9DA7B3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s = %q, want %q", tt.name, tt.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTagline(t *testing.T) {
 	tests := []struct {
 		version string

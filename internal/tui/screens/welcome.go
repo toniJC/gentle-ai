@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/tui/styles"
 	"github.com/gentleman-programming/gentle-ai/internal/update"
 	"github.com/rivo/uniseg"
@@ -85,6 +86,8 @@ func RenderWelcomeWithAdvisory(cursor int, version string, updateBanner string, 
 	b.WriteString(styles.RenderLogo())
 	b.WriteString("\n\n")
 	b.WriteString(styles.SubtextStyle.Render(styles.Tagline(version)))
+	b.WriteString("\n")
+	b.WriteString(styles.SubtextStyle.Render(brand.RandomStartupPhrase()))
 	b.WriteString("\n")
 
 	if updateBanner != "" {

@@ -1,6 +1,9 @@
 package styles
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"github.com/charmbracelet/lipgloss"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
+)
 
 // Rose Pine color palette.
 var (
@@ -19,12 +22,25 @@ var (
 	ColorTeal     = lipgloss.Color("#9ccfd8")
 )
 
+// BIP Agent brand palette: additive siblings to the Rose Pine palette above
+// (design v2 §1/§8 — Class B additive identity data, not an override). Used
+// by the welcome-screen banner gradient (logo.go). Values are wired through
+// internal/brand so the BIP hex codes have a single source of truth.
+var (
+	ColorBIPNavy       = lipgloss.Color(brand.ColorNavy)
+	ColorBIPRed        = lipgloss.Color(brand.ColorRed)
+	ColorBIPGreyLight  = lipgloss.Color(brand.ColorGreyLight)
+	ColorBIPGreyMedium = lipgloss.Color(brand.ColorGreyMedium)
+)
+
 // Cursor is the prefix used for the currently focused item.
 const Cursor = "▸ "
 
-// Tagline returns the welcome screen tagline with the given version.
+// Tagline returns the welcome screen tagline with the given version. It
+// delegates to the single brand.Tagline chokepoint (design v2 §8) instead
+// of hardcoding a scattered literal.
 func Tagline(version string) string {
-	return "Gentle-AI " + version + " — Ecosystem, Frameworks, Workflows"
+	return brand.Tagline(version)
 }
 
 // Pre-built reusable styles.

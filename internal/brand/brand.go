@@ -36,6 +36,22 @@ func Tagline(version string) string {
 	return fmt.Sprintf("%s — disciplina antes que velocidad. v%s", DisplayName, version)
 }
 
+// BIP Agent visual identity palette: banner gradient and TUI accent colors.
+// Declared as plain hex strings (not lipgloss.Color) so this package stays
+// free of UI-library dependencies; consumers (internal/tui/styles,
+// internal/components/theme) wrap these in their own color types. These are
+// ADDITIVE siblings to the existing Rose Pine palette (design v2 §1/§8),
+// not overrides — see design v2 §8 for the "additive vs override" decision.
+const (
+	// ColorNavy is the BIP primary brand color.
+	ColorNavy = "#0C2340"
+	// ColorRed is the BIP accent brand color.
+	ColorRed = "#DA291C"
+	// ColorGreyLight and ColorGreyMedium are the supporting BIP greys.
+	ColorGreyLight  = "#C8D0DA"
+	ColorGreyMedium = "#9DA7B3"
+)
+
 // markerNamespace and importPathNamespace are the golden-rule-protected
 // tokens that no Bipper brand-layer rename may ever touch: the
 // `<!-- gentle-ai:ID -->` marker prefix and the upstream Go module import
