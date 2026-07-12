@@ -938,7 +938,10 @@ func removeSkillRegistryHook(raw []byte) ([]byte, bool, error) {
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && strings.Contains(cmd, "gentle-ai skill-registry refresh") {
+				// Match both the current bip-ai command and the legacy
+				// gentle-ai literal so uninstall removes the hook
+				// regardless of which build originally installed it (R6).
+				if ok && (strings.Contains(cmd, "gentle-ai skill-registry refresh") || strings.Contains(cmd, brand.CLIName+" skill-registry refresh")) {
 					changed = true
 					continue
 				}

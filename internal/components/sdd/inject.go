@@ -10,6 +10,7 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/internal/assets"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/catalog"
 	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/internal/components/skills"
@@ -1437,10 +1438,13 @@ func ensureCodexSkillRegistryHook(hooksPath string) (bool, error) {
 		return false, err
 	}
 
-	const command = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "$PWD" || true`
-	if claudeHookExists(root, command) {
-		return false, nil
-	}
+	const command = brand.CLIName + ` skill-registry refresh --quiet --no-gitignore --cwd "$PWD" || true`
+	// Legacy literal predates the bip-ai rename. Recognizing it here lets
+	// re-sync MIGRATE (not merely tolerate) projects that were synced by an
+	// upstream gentle-ai build before switching to this fork (finding-8 /
+	// R4-001): the legacy hook invokes a binary this fork does not ship and
+	// fails silently (`|| true`), so it must be replaced, not kept.
+	const legacyCommand = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "$PWD" || true`
 
 	hooksRaw, hasHooks := root["hooks"]
 	hooksMap, _ := hooksRaw.(map[string]any)
@@ -1456,17 +1460,25 @@ func ensureCodexSkillRegistryHook(hooksPath string) (bool, error) {
 	if hasSessionStart && sessionStart == nil {
 		return false, fmt.Errorf("Codex hooks %q has unsupported hooks.SessionStart shape: want array", hooksPath)
 	}
-	sessionStart = append(sessionStart, map[string]any{
-		"matcher": "startup|resume|clear|compact",
-		"hooks": []any{
-			map[string]any{
-				"type":          "command",
-				"command":       command,
-				"timeout":       30,
-				"statusMessage": "Refreshing skill registry",
+
+	sessionStart, removedLegacy := removeLegacySkillRegistryHooks(sessionStart, legacyCommand)
+	hasNew := claudeHookListContains(sessionStart, command)
+	if hasNew && !removedLegacy {
+		return false, nil
+	}
+	if !hasNew {
+		sessionStart = append(sessionStart, map[string]any{
+			"matcher": "startup|resume|clear|compact",
+			"hooks": []any{
+				map[string]any{
+					"type":          "command",
+					"command":       command,
+					"timeout":       30,
+					"statusMessage": "Refreshing skill registry",
+				},
 			},
-		},
-	})
+		})
+	}
 	hooksMap["SessionStart"] = sessionStart
 	root["hooks"] = hooksMap
 
@@ -1495,10 +1507,11 @@ func ensureClaudeSkillRegistryHook(settingsPath string) (bool, error) {
 		return false, err
 	}
 
-	const command = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "${CLAUDE_PROJECT_DIR:-$PWD}" || true`
-	if claudeHookExists(root, command) {
-		return false, nil
-	}
+	const command = brand.CLIName + ` skill-registry refresh --quiet --no-gitignore --cwd "${CLAUDE_PROJECT_DIR:-$PWD}" || true`
+	// Legacy literal predates the bip-ai rename; see comment in
+	// ensureCodexSkillRegistryHook for why it must be MIGRATED, not merely
+	// recognized and kept (finding-8 / R4-001).
+	const legacyCommand = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "${CLAUDE_PROJECT_DIR:-$PWD}" || true`
 
 	hooksRaw, hasHooks := root["hooks"]
 	hooksMap, _ := hooksRaw.(map[string]any)
@@ -1513,15 +1526,23 @@ func ensureClaudeSkillRegistryHook(settingsPath string) (bool, error) {
 	if hasUserPromptSubmit && userPromptSubmit == nil {
 		return false, fmt.Errorf("Claude settings %q has unsupported hooks.UserPromptSubmit shape: want array", settingsPath)
 	}
-	userPromptSubmit = append(userPromptSubmit, map[string]any{
-		"matcher": "",
-		"hooks": []any{
-			map[string]any{
-				"type":    "command",
-				"command": command,
+
+	userPromptSubmit, removedLegacy := removeLegacySkillRegistryHooks(userPromptSubmit, legacyCommand)
+	hasNew := claudeHookListContains(userPromptSubmit, command)
+	if hasNew && !removedLegacy {
+		return false, nil
+	}
+	if !hasNew {
+		userPromptSubmit = append(userPromptSubmit, map[string]any{
+			"matcher": "",
+			"hooks": []any{
+				map[string]any{
+					"type":    "command",
+					"command": command,
+				},
 			},
-		},
-	})
+		})
+	}
 	hooksMap["UserPromptSubmit"] = userPromptSubmit
 	root["hooks"] = hooksMap
 
@@ -1537,24 +1558,7 @@ func ensureClaudeSkillRegistryHook(settingsPath string) (bool, error) {
 	return wr.Changed, nil
 }
 
-func claudeHookExists(root map[string]any, command string) bool {
-	hooksMap, ok := root["hooks"].(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, key := range []string{"UserPromptSubmit", "SessionStart"} {
-		hookEntries, ok := hooksMap[key].([]any)
-		if !ok {
-			continue
-		}
-		if claudeHookListContains(hookEntries, command) {
-			return true
-		}
-	}
-	return false
-}
-
-func claudeHookListContains(hookEntries []any, command string) bool {
+func claudeHookListContains(hookEntries []any, commands ...string) bool {
 	for _, item := range hookEntries {
 		itemMap, ok := item.(map[string]any)
 		if !ok {
@@ -1566,12 +1570,69 @@ func claudeHookListContains(hookEntries []any, command string) bool {
 		}
 		for _, hook := range hooks {
 			hookMap, ok := hook.(map[string]any)
-			if ok && hookMap["command"] == command {
-				return true
+			if !ok {
+				continue
+			}
+			cmd, _ := hookMap["command"].(string)
+			for _, want := range commands {
+				if cmd == want {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+// removeLegacySkillRegistryHooks strips any hook whose command exactly
+// matches legacyCommand from hookEntries (a UserPromptSubmit/SessionStart
+// list), preserving every other hook untouched. Matcher entries left with no
+// remaining hooks are dropped entirely rather than kept as empty shells. It
+// reports whether anything was removed so callers can distinguish "already
+// correct, no-op" from "migrated legacy command, must write."
+func removeLegacySkillRegistryHooks(hookEntries []any, legacyCommand string) ([]any, bool) {
+	removed := false
+	filtered := make([]any, 0, len(hookEntries))
+	for _, item := range hookEntries {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			filtered = append(filtered, item)
+			continue
+		}
+		hooks, ok := itemMap["hooks"].([]any)
+		if !ok {
+			filtered = append(filtered, item)
+			continue
+		}
+		keptHooks := make([]any, 0, len(hooks))
+		for _, hook := range hooks {
+			hookMap, ok := hook.(map[string]any)
+			if !ok {
+				keptHooks = append(keptHooks, hook)
+				continue
+			}
+			if cmd, _ := hookMap["command"].(string); cmd == legacyCommand {
+				removed = true
+				continue
+			}
+			keptHooks = append(keptHooks, hook)
+		}
+		if len(keptHooks) == 0 {
+			// The entire matcher entry only ever held the legacy hook.
+			continue
+		}
+		if len(keptHooks) == len(hooks) {
+			filtered = append(filtered, item)
+			continue
+		}
+		clone := make(map[string]any, len(itemMap))
+		for k, v := range itemMap {
+			clone[k] = v
+		}
+		clone["hooks"] = keptHooks
+		filtered = append(filtered, clone)
+	}
+	return filtered, removed
 }
 
 // installOpenCodePlugins copies the OpenCode-compatible plugins that gentle-ai

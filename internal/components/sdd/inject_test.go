@@ -6072,11 +6072,125 @@ func TestEnsureClaudeSkillRegistryHookAppendsIdempotently(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	if strings.Count(text, "gentle-ai skill-registry refresh") != 1 {
+	if strings.Count(text, "bip-ai skill-registry refresh") != 1 {
 		t.Fatalf("hook command count mismatch:\n%s", text)
 	}
 	if !strings.Contains(text, "echo keep") || !strings.Contains(text, "echo existing") {
 		t.Fatalf("existing hooks not preserved:\n%s", text)
+	}
+}
+
+func TestEnsureClaudeSkillRegistryHookMigratesLegacyCommand(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initial := `{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {"type": "command", "command": "gentle-ai skill-registry refresh --quiet --no-gitignore --cwd \"${CLAUDE_PROJECT_DIR:-$PWD}\" || true"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(settingsPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := ensureClaudeSkillRegistryHook(settingsPath)
+	if err != nil {
+		t.Fatalf("ensureClaudeSkillRegistryHook() error = %v", err)
+	}
+	if !changed {
+		t.Fatal("changed = false, want true — legacy hook must be migrated to bip-ai")
+	}
+
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Count(text, "skill-registry refresh") != 1 {
+		t.Fatalf("expected exactly one skill-registry refresh hook after migration, got:\n%s", text)
+	}
+	if !strings.Contains(text, "bip-ai skill-registry refresh") {
+		t.Fatalf("migrated hook should use the bip-ai command:\n%s", text)
+	}
+	if strings.Contains(text, "gentle-ai skill-registry refresh") {
+		t.Fatalf("legacy hook command should have been removed:\n%s", text)
+	}
+
+	// Idempotency: a second sync after migration must be a no-op.
+	changed, err = ensureClaudeSkillRegistryHook(settingsPath)
+	if err != nil {
+		t.Fatalf("second ensureClaudeSkillRegistryHook() error = %v", err)
+	}
+	if changed {
+		t.Fatal("second call after migration changed = true, want false")
+	}
+	data, err = os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "skill-registry refresh") != 1 {
+		t.Fatalf("expected exactly one skill-registry refresh hook after second sync, got:\n%s", data)
+	}
+}
+
+func TestEnsureClaudeSkillRegistryHookCollapsesBothVariantsToOne(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initial := `{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {"type": "command", "command": "gentle-ai skill-registry refresh --quiet --no-gitignore --cwd \"${CLAUDE_PROJECT_DIR:-$PWD}\" || true"}
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {"type": "command", "command": "bip-ai skill-registry refresh --quiet --no-gitignore --cwd \"${CLAUDE_PROJECT_DIR:-$PWD}\" || true"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(settingsPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := ensureClaudeSkillRegistryHook(settingsPath)
+	if err != nil {
+		t.Fatalf("ensureClaudeSkillRegistryHook() error = %v", err)
+	}
+	if !changed {
+		t.Fatal("changed = false, want true — legacy entry must be removed even when bip-ai is already present")
+	}
+
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Count(text, "skill-registry refresh") != 1 {
+		t.Fatalf("expected exactly one skill-registry refresh hook, got:\n%s", text)
+	}
+	if !strings.Contains(text, "bip-ai skill-registry refresh") {
+		t.Fatalf("expected the bip-ai hook to remain:\n%s", text)
+	}
+	if strings.Contains(text, "gentle-ai skill-registry refresh") {
+		t.Fatalf("legacy hook should have been removed:\n%s", text)
 	}
 }
 
@@ -6174,7 +6288,7 @@ func TestEnsureCodexSkillRegistryHookWritesSessionStartHookIdempotently(t *testi
 		t.Fatal(err)
 	}
 	text := string(data)
-	if strings.Count(text, "gentle-ai skill-registry refresh") != 1 {
+	if strings.Count(text, "bip-ai skill-registry refresh") != 1 {
 		t.Fatalf("hook command count mismatch:\n%s", text)
 	}
 	if !strings.Contains(text, `"SessionStart"`) {
@@ -6185,6 +6299,120 @@ func TestEnsureCodexSkillRegistryHookWritesSessionStartHookIdempotently(t *testi
 	}
 	if !strings.Contains(text, "echo keep") {
 		t.Fatalf("existing hooks not preserved:\n%s", text)
+	}
+}
+
+func TestEnsureCodexSkillRegistryHookMigratesLegacyCommand(t *testing.T) {
+	home := t.TempDir()
+	hooksPath := filepath.Join(home, ".codex", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initial := `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {"type": "command", "command": "gentle-ai skill-registry refresh --quiet --no-gitignore --cwd \"$PWD\" || true", "timeout": 30, "statusMessage": "Refreshing skill registry"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(hooksPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := ensureCodexSkillRegistryHook(hooksPath)
+	if err != nil {
+		t.Fatalf("ensureCodexSkillRegistryHook() error = %v", err)
+	}
+	if !changed {
+		t.Fatal("changed = false, want true — legacy hook must be migrated to bip-ai")
+	}
+
+	data, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Count(text, "skill-registry refresh") != 1 {
+		t.Fatalf("expected exactly one skill-registry refresh hook after migration, got:\n%s", text)
+	}
+	if !strings.Contains(text, "bip-ai skill-registry refresh") {
+		t.Fatalf("migrated hook should use the bip-ai command:\n%s", text)
+	}
+	if strings.Contains(text, "gentle-ai skill-registry refresh") {
+		t.Fatalf("legacy hook command should have been removed:\n%s", text)
+	}
+
+	// Idempotency: a second sync after migration must be a no-op.
+	changed, err = ensureCodexSkillRegistryHook(hooksPath)
+	if err != nil {
+		t.Fatalf("second ensureCodexSkillRegistryHook() error = %v", err)
+	}
+	if changed {
+		t.Fatal("second call after migration changed = true, want false")
+	}
+	data, err = os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "skill-registry refresh") != 1 {
+		t.Fatalf("expected exactly one skill-registry refresh hook after second sync, got:\n%s", data)
+	}
+}
+
+func TestEnsureCodexSkillRegistryHookCollapsesBothVariantsToOne(t *testing.T) {
+	home := t.TempDir()
+	hooksPath := filepath.Join(home, ".codex", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initial := `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {"type": "command", "command": "gentle-ai skill-registry refresh --quiet --no-gitignore --cwd \"$PWD\" || true", "timeout": 30, "statusMessage": "Refreshing skill registry"}
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {"type": "command", "command": "bip-ai skill-registry refresh --quiet --no-gitignore --cwd \"$PWD\" || true", "timeout": 30, "statusMessage": "Refreshing skill registry"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(hooksPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := ensureCodexSkillRegistryHook(hooksPath)
+	if err != nil {
+		t.Fatalf("ensureCodexSkillRegistryHook() error = %v", err)
+	}
+	if !changed {
+		t.Fatal("changed = false, want true — legacy entry must be removed even when bip-ai is already present")
+	}
+
+	data, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Count(text, "skill-registry refresh") != 1 {
+		t.Fatalf("expected exactly one skill-registry refresh hook, got:\n%s", text)
+	}
+	if !strings.Contains(text, "bip-ai skill-registry refresh") {
+		t.Fatalf("expected the bip-ai hook to remain:\n%s", text)
+	}
+	if strings.Contains(text, "gentle-ai skill-registry refresh") {
+		t.Fatalf("legacy hook should have been removed:\n%s", text)
 	}
 }
 
@@ -6315,7 +6543,7 @@ func TestInject_CodexInstallsSkillRegistryHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "gentle-ai skill-registry refresh") {
+	if !strings.Contains(string(data), "bip-ai skill-registry refresh") {
 		t.Fatalf("Codex hooks.json missing skill-registry refresh:\n%s", data)
 	}
 }
