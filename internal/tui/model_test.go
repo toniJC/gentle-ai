@@ -4828,7 +4828,8 @@ func TestPersonaScreenDoesNotRecomputeForCustomPreset(t *testing.T) {
 	m.Selection.Persona = model.PersonaGentleman
 	m.Selection.Components = nil
 
-	m.Cursor = 0 // PersonaGentleman
+	m.Cursor = 0 // first PersonaOptions() entry (Bipper) — persona choice is
+	// irrelevant here since preset is Custom and no recompute happens.
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	state := updated.(Model)
 
