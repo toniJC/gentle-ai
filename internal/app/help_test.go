@@ -86,7 +86,7 @@ func TestHelpCommandsHeadingIsAligned(t *testing.T) {
 
 // TestHelpUsesBrandCLIName verifies the help heredoc routes its typed-command
 // tokens (header, USAGE lines, closing "Run '<cli> help'") through
-// brand.CLIName/brand.DisplayName, while leaving the doc URL untouched.
+// brand.CLIName/brand.DisplayName, and routes the doc URL through brand.DocsURL.
 func TestHelpUsesBrandCLIName(t *testing.T) {
 	var buf bytes.Buffer
 	printHelp(&buf, "v1.2.3")
@@ -104,7 +104,10 @@ func TestHelpUsesBrandCLIName(t *testing.T) {
 	if !strings.Contains(output, "Run '"+brand.CLIName+" help' for this message.") {
 		t.Errorf("help closing line should route through brand.CLIName %q:\n%s", brand.CLIName, output)
 	}
-	if !strings.Contains(output, "Documentation: https://github.com/Gentleman-Programming/gentle-ai") {
-		t.Errorf("doc URL must remain untouched (out of rename scope):\n%s", output)
+	if !strings.Contains(output, "Documentation: "+brand.DocsURL) {
+		t.Errorf("doc URL should route through brand.DocsURL %q:\n%s", brand.DocsURL, output)
+	}
+	if strings.Contains(output, "Gentleman-Programming/gentle-ai") {
+		t.Errorf("help output must not leak the upstream doc URL:\n%s", output)
 	}
 }

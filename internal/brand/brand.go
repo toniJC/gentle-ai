@@ -23,6 +23,11 @@ const DisplayName = "BIP Agent"
 // PoweredBy is the attribution subtitle shown under the welcome-screen banner.
 const PoweredBy = "Powered by BIP-Xtech Software Solutions Area"
 
+// DocsURL is the documentation link shown in `bip-ai help`. It points at the
+// BIP fork; a dedicated BIP documentation site can replace this value here
+// (single chokepoint) once it exists.
+const DocsURL = "https://github.com/toniJC/gentle-ai"
+
 // DataDir is the directory name (under the user's home directory) where
 // this fork stores state, backups, and caches: ~/.bip-ai.
 const DataDir = ".bip-ai"

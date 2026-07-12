@@ -16,7 +16,7 @@ USAGE
 
 COMMANDS
   install      Configure AI coding agents on this machine
-  uninstall    Remove Gentle AI managed files from this machine
+  uninstall    Remove `+brand.DisplayName+` managed files from this machine
   sync         Sync agent configs and skills to current version
   skill-registry refresh
                Refresh .atl/skill-registry.md with cache-hit fast path
@@ -53,6 +53,6 @@ FLAGS
   --help, -h    Show global help; every review subcommand also supports help
 
 Run '`+brand.CLIName+` help' for this message.
-Documentation: https://github.com/Gentleman-Programming/gentle-ai
+Documentation: `+brand.DocsURL+`
 `, version)
 }
