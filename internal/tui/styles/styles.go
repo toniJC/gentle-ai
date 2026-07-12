@@ -28,6 +28,7 @@ var (
 // internal/brand so the BIP hex codes have a single source of truth.
 var (
 	ColorBIPNavy       = lipgloss.Color(brand.ColorNavy)
+	ColorBIPNavyBright = lipgloss.Color(brand.ColorNavyBright)
 	ColorBIPRed        = lipgloss.Color(brand.ColorRed)
 	ColorBIPGreyLight  = lipgloss.Color(brand.ColorGreyLight)
 	ColorBIPGreyMedium = lipgloss.Color(brand.ColorGreyMedium)

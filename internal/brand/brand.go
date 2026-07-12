@@ -20,6 +20,9 @@ const CLIName = "bip-ai"
 // DisplayName is the product name shown in banners, help text, and the TUI.
 const DisplayName = "BIP Agent"
 
+// PoweredBy is the attribution subtitle shown under the welcome-screen banner.
+const PoweredBy = "Powered by BIP-Xtech Software Solutions Area"
+
 // DataDir is the directory name (under the user's home directory) where
 // this fork stores state, backups, and caches: ~/.bip-ai.
 const DataDir = ".bip-ai"
@@ -45,6 +48,10 @@ func Tagline(version string) string {
 const (
 	// ColorNavy is the BIP primary brand color.
 	ColorNavy = "#0C2340"
+	// ColorNavyBright is a lightened tint of the BIP navy used where the deep
+	// primary navy would be illegible — notably the welcome-screen banner on
+	// dark terminal backgrounds. It keeps the navy hue but stays readable.
+	ColorNavyBright = "#2E6FB0"
 	// ColorRed is the BIP accent brand color.
 	ColorRed = "#DA291C"
 	// ColorGreyLight and ColorGreyMedium are the supporting BIP greys.

@@ -84,6 +84,8 @@ func RenderWelcomeWithAdvisory(cursor int, version string, updateBanner string, 
 	var b strings.Builder
 
 	b.WriteString(styles.RenderLogo())
+	b.WriteString("\n")
+	b.WriteString(styles.SubtextStyle.Render(brand.PoweredBy))
 	b.WriteString("\n\n")
 	b.WriteString(styles.SubtextStyle.Render(styles.Tagline(version)))
 	b.WriteString("\n")
