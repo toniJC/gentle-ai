@@ -578,7 +578,7 @@ func TestInjectOpenCodeUsesOpenCodeSpecificOrchestratorPrompt(t *testing.T) {
 			}
 
 			for _, wanted := range []string{
-				"Gentle AI",
+				"BIP Agent",
 				"Read the configured models from `opencode.json`",
 				"present the proceed/adjust/stop options via the `question` tool",
 				"Use the `question` tool for this between-phase decision",

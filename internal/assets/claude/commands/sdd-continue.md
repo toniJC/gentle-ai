@@ -3,7 +3,7 @@ description: Continue the next SDD phase in the dependency chain
 ---
 
 Read `~/.claude/skills/_shared/sdd-orchestrator-workflow.md` FIRST, then treat it as the authoritative SDD workflow instructions for this command.
-The Claude Code session model is controlled by Claude Code; Gentle AI only configures models for Agent tool calls to phase sub-agents.
+The Claude Code session model is controlled by Claude Code; BIP Agent only configures models for Agent tool calls to phase sub-agents.
 
 WORKFLOW:
 
