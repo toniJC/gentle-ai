@@ -5,7 +5,29 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
+
+// TestModelVariantsPluginUsesBrandDataDirCachePath verifies the embedded
+// OpenCode model-variants plugin (a TS literal that cannot import the Go
+// brand package) targets brand.DataDir's cache path and never the legacy
+// .gentle-ai path. Go reads this same cache at internal/opencode/models.go
+// DefaultVariantsCachePath — both must move together or the plugin cache
+// breaks (design v2 §7).
+func TestModelVariantsPluginUsesBrandDataDirCachePath(t *testing.T) {
+	content := MustRead("opencode/plugins/model-variants.ts")
+	wantPath := "\"" + brand.DataDir + "\", \"cache\""
+	if !strings.Contains(content, wantPath) {
+		t.Errorf("model-variants.ts must join(homedir(), %s), got:\n%s", wantPath, content)
+	}
+	if strings.Contains(content, ".gentle-ai") {
+		t.Errorf("model-variants.ts must not reference legacy .gentle-ai path")
+	}
+	if !strings.Contains(content, "brand.DataDir") {
+		t.Errorf("model-variants.ts should carry a guard-note comment referencing brand.DataDir as the source of truth")
+	}
+}
 
 func TestOrchestratorsRequireNonSkippableGeneralDelegationTriggers(t *testing.T) {
 	paths := []string{

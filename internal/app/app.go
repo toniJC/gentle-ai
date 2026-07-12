@@ -974,7 +974,7 @@ func ListBackups() []backup.Manifest {
 		return nil
 	}
 
-	backupRoot := filepath.Join(homeDir, ".gentle-ai", "backups")
+	backupRoot := filepath.Join(homeDir, brand.DataDir, "backups")
 	entries, err := os.ReadDir(backupRoot)
 	if err != nil {
 		return nil

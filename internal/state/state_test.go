@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 // TestMergeAgents verifies that MergeAgents appends new agents to existing
@@ -187,13 +190,17 @@ func TestWriteCreatesStateDir(t *testing.T) {
 	}
 }
 
-// TestWriteStateFilePath verifies Path() returns the expected location.
+// TestWriteStateFilePath verifies Path() returns the expected location,
+// routed through brand.DataDir so it never resolves under ~/.gentle-ai.
 func TestWriteStateFilePath(t *testing.T) {
 	home := t.TempDir()
 	got := Path(home)
-	want := filepath.Join(home, ".gentle-ai", "state.json")
+	want := filepath.Join(home, brand.DataDir, "state.json")
 	if got != want {
 		t.Errorf("Path() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, ".gentle-ai") {
+		t.Errorf("Path() = %q must not resolve under .gentle-ai", got)
 	}
 }
 

@@ -7,7 +7,29 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
+
+// TestBackupRootUsesBrandDataDir verifies backupRoot() resolves under
+// brand.DataDir and never under the legacy .gentle-ai path.
+func TestBackupRootUsesBrandDataDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot resolve home dir in this environment")
+	}
+	got, err := backupRoot()
+	if err != nil {
+		t.Fatalf("backupRoot() error = %v", err)
+	}
+	want := filepath.Join(home, brand.DataDir, "backups")
+	if got != want {
+		t.Errorf("backupRoot() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, ".gentle-ai") {
+		t.Errorf("backupRoot() = %q must not contain .gentle-ai", got)
+	}
+}
 
 // TestManifestSourceLabel verifies that BackupSourceLabel returns the correct
 // human-readable string for each BackupSource value, including the unknown

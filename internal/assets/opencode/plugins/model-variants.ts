@@ -1,11 +1,19 @@
 /**
  * model-variants
- * Exports per-model variant (effort level) data for gentle-ai.
+ * Exports per-model variant (effort level) data for bip-ai.
  *
  * On OpenCode startup, fetches the provider list via the in-process SDK client,
  * extracts variant keys per model, and writes a minimal JSON cache to
- * ~/.gentle-ai/cache/model-variants.json. gentle-ai reads this file
+ * ~/.bip-ai/cache/model-variants.json. bip-ai reads this file
  * to populate the effort level picker without needing a live API connection.
+ *
+ * GUARD NOTE: this is a plain TypeScript literal — it cannot import the Go
+ * `internal/brand` package, so the cache directory name below (".bip-ai")
+ * must be kept in sync BY HAND with brand.DataDir (internal/brand/brand.go).
+ * Go reads this same cache at internal/opencode/models.go
+ * (DefaultVariantsCachePath); if these two ever diverge, the OpenCode plugin
+ * cache silently breaks. See internal/assets/assets_test.go
+ * TestModelVariantsPluginUsesBrandDataDirCachePath for the regression guard.
  */
 
 import type { Plugin } from "@opencode-ai/plugin"
@@ -49,7 +57,7 @@ export const ModelVariantsPlugin: Plugin = async (input) => {
         }
       }
 
-      const cacheDir = path.join(homedir(), ".gentle-ai", "cache")
+      const cacheDir = path.join(homedir(), ".bip-ai", "cache")
       await mkdir(cacheDir, { recursive: true })
 
       // Always write through a per-invocation tmp file before renaming, so
