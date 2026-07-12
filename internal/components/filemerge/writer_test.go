@@ -9,7 +9,25 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
+
+// TestTmpFilePatternUsesBrandCLIName pins the atomic-write scratch-file
+// prefix to the brand chokepoint (internal/brand.CLIName) instead of a
+// hardcoded legacy identity string. The temp file itself is renamed away
+// before WriteFileAtomic returns, so asserting the transient on-disk
+// basename would be racy; asserting the compile-time pattern constant is
+// the deterministic equivalent.
+func TestTmpFilePatternUsesBrandCLIName(t *testing.T) {
+	want := "." + brand.CLIName + "-*.tmp"
+	if tmpFilePattern != want {
+		t.Fatalf("tmpFilePattern = %q, want %q", tmpFilePattern, want)
+	}
+	if strings.Contains(tmpFilePattern, "gentle-ai") {
+		t.Fatalf("tmpFilePattern %q still leaks the legacy gentle-ai identity", tmpFilePattern)
+	}
+}
 
 // isSymlinkPrivilegeError reports whether err is the Windows
 // ERROR_PRIVILEGE_NOT_HELD (1314) error returned by os.Symlink when the
