@@ -79,7 +79,7 @@ const roseArt = [
   "               ⠐⠈",
 ]
 
-const compactArt = ["✦ Gentle AI ✦"]
+const compactArt = ["✦ BIP Agent ✦"]
 
 const Logo = () => {
   const dim = useTerminalDimensions()

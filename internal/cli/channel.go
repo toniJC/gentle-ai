@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 type InstallChannel string
@@ -30,7 +32,7 @@ func ResolveInstallChannel(flagValue string) (InstallChannel, error) {
 	case ChannelBeta, "nightly":
 		return ChannelBeta, nil
 	default:
-		return "", fmt.Errorf("unsupported Gentle AI channel %q (use stable, beta, or nightly)", raw)
+		return "", fmt.Errorf("unsupported %s channel %q (use stable, beta, or nightly)", brand.DisplayName, raw)
 	}
 }
 

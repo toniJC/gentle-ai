@@ -9,6 +9,7 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	piagent "github.com/gentleman-programming/gentle-ai/internal/agents/pi"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/catalog"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 )
@@ -484,10 +485,10 @@ func detectCodeGraphPackageManager(detector Detector) (string, error) {
 	if _, err := detector.LookPath("pnpm"); err == nil {
 		globalBin, binErr := codeGraphPnpmGlobalBin()
 		if binErr != nil {
-			return "", fmt.Errorf("CodeGraph installation found pnpm, but pnpm global installs are not ready. Run `pnpm setup`, restart your shell, then rerun Gentle AI: %w", binErr)
+			return "", fmt.Errorf("CodeGraph installation found pnpm, but pnpm global installs are not ready. Run `pnpm setup`, restart your shell, then rerun %s: %w", brand.DisplayName, binErr)
 		}
 		if globalBin == "" {
-			return "", fmt.Errorf("CodeGraph installation found pnpm, but `pnpm bin -g` returned an empty global binary directory. Run `pnpm setup`, restart your shell, then rerun Gentle AI")
+			return "", fmt.Errorf("CodeGraph installation found pnpm, but `pnpm bin -g` returned an empty global binary directory. Run `pnpm setup`, restart your shell, then rerun %s", brand.DisplayName)
 		}
 		return "pnpm", nil
 	}
