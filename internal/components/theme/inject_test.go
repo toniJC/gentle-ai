@@ -61,7 +61,7 @@ func TestInjectMergesThemeOverlayIntoAdapterSettings(t *testing.T) {
 	if got := root.Permissions["allow"]; len(got) != 1 || got[0] != "Bash(go test ./...)" {
 		t.Fatalf("permissions.allow = %#v, want preserved existing permission", got)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "themes", "gentleman.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, ".claude", "themes", "bip.json")); !os.IsNotExist(err) {
 		t.Fatalf("Inject() should not write Claude custom theme file; stat error = %v", err)
 	}
 }
@@ -116,7 +116,7 @@ func TestInjectClaudeThemeIsIdempotent(t *testing.T) {
 		t.Fatalf("InjectClaudeTheme() second changed = true")
 	}
 
-	path := filepath.Join(home, ".claude", "themes", "gentleman.json")
+	path := filepath.Join(home, ".claude", "themes", "bip.json")
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("expected Claude theme file %q: %v", path, err)
 	}
@@ -132,12 +132,12 @@ func TestInjectClaudeThemeSkipsNonClaudeAdapter(t *testing.T) {
 	if result.Changed || len(result.Files) != 0 {
 		t.Fatalf("InjectClaudeTheme() = %#v, want no-op for non-Claude adapter", result)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "themes", "gentleman.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, ".claude", "themes", "bip.json")); !os.IsNotExist(err) {
 		t.Fatalf("InjectClaudeTheme() should not write file for OpenCode; stat error = %v", err)
 	}
 }
 
-func TestInjectClaudeThemeWritesGentlemanThemeFile(t *testing.T) {
+func TestInjectClaudeThemeWritesBIPThemeFile(t *testing.T) {
 	home := t.TempDir()
 
 	result, err := InjectClaudeTheme(home, claudeAdapter())
@@ -145,7 +145,7 @@ func TestInjectClaudeThemeWritesGentlemanThemeFile(t *testing.T) {
 		t.Fatalf("InjectClaudeTheme() error = %v", err)
 	}
 
-	themePath := filepath.Join(home, ".claude", "themes", "gentleman.json")
+	themePath := filepath.Join(home, ".claude", "themes", "bip.json")
 	if len(result.Files) != 1 || result.Files[0] != themePath {
 		t.Fatalf("files = %#v, want only %q", result.Files, themePath)
 	}
@@ -164,18 +164,18 @@ func TestInjectClaudeThemeWritesGentlemanThemeFile(t *testing.T) {
 		t.Fatalf("Unmarshal(theme) error = %v", err)
 	}
 
-	if root.Name != "Gentleman" || root.Base != "dark" {
-		t.Fatalf("theme identity = %q/%q, want Gentleman/dark", root.Name, root.Base)
+	if root.Name != "BIP Agent" || root.Base != "dark" {
+		t.Fatalf("theme identity = %q/%q, want BIP Agent/dark", root.Name, root.Base)
 	}
 	expected := map[string]string{
 		"diffAdded":                 "#3F4A2D",
 		"diffRemoved":               "#5C3838",
 		"diffAddedWord":             "#76946A",
 		"diffRemovedWord":           "#C34043",
-		"chromeYellow":              "#DCA561",
-		"briefLabelYou":             "#DCA561",
-		"rainbow_yellow":            "#DCA561",
-		"yellow_FOR_SUBAGENTS_ONLY": "#DCA561",
+		"chromeYellow":              "#DA291C",
+		"briefLabelYou":             "#DA291C",
+		"rainbow_yellow":            "#DA291C",
+		"yellow_FOR_SUBAGENTS_ONLY": "#DA291C",
 	}
 	for key, want := range expected {
 		if root.Overrides[key] != want {
@@ -186,5 +186,9 @@ func TestInjectClaudeThemeWritesGentlemanThemeFile(t *testing.T) {
 		if _, ok := root.Overrides[forbidden]; ok {
 			t.Fatalf("theme contains forbidden non-Claude theme key %q", forbidden)
 		}
+	}
+
+	if _, err := os.Stat(filepath.Join(home, ".claude", "themes", "gentleman.json")); !os.IsNotExist(err) {
+		t.Fatalf("InjectClaudeTheme() should not write legacy gentleman.json; stat error = %v", err)
 	}
 }

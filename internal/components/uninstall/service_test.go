@@ -244,11 +244,11 @@ func TestPartialUninstallVisualPolishSelectionRemovesThemeLogoGroup(t *testing.T
 		t.Fatalf("WriteFile(logo) error = %v", err)
 	}
 
-	claudeThemePath := filepath.Join(homeDir, ".claude", "themes", "gentleman.json")
+	claudeThemePath := filepath.Join(homeDir, ".claude", "themes", "bip.json")
 	if err := os.MkdirAll(filepath.Dir(claudeThemePath), 0o755); err != nil {
 		t.Fatalf("MkdirAll(claude theme dir) error = %v", err)
 	}
-	if err := os.WriteFile(claudeThemePath, []byte(`{"name":"Gentleman"}`), 0o644); err != nil {
+	if err := os.WriteFile(claudeThemePath, []byte(`{"name":"BIP Agent"}`), 0o644); err != nil {
 		t.Fatalf("WriteFile(claude theme) error = %v", err)
 	}
 
