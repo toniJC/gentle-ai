@@ -67,37 +67,16 @@ The goal is not ceremony. The goal is to avoid accidental chaos while preserving
 
 ## Quick Start
 
-### macOS / Linux
+BIP is distributed as source only. Self-update is off, so "updating" means pulling the latest commit and rebuilding.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.sh | bash
+git clone https://github.com/<your-org>/bip-ai.git
+cd bip-ai
+go build -o bip-ai ./cmd/gentle-ai
+# place bip-ai on your PATH
 ```
 
-### Windows
-
-```powershell
-irm https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.ps1 | iex
-```
-
-This installs to `%LOCALAPPDATA%\gentle-ai\bin` and works with Gentle AI's built-in updater.
-
-### Try the beta channel (test `main` before a release)
-
-The beta channel builds Gentle AI straight from `main`, so you need **Go 1.24+** installed first. Use it to try unreleased changes and report issues early.
-
-**macOS / Linux**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.sh | bash -s -- --channel beta
-```
-
-**Windows (PowerShell)**
-
-```powershell
-$env:GENTLE_AI_CHANNEL="beta"; irm https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.ps1 | iex
-```
-
-To keep upgrading on beta later, run `$env:GENTLE_AI_CHANNEL="beta"; gentle-ai upgrade` on Windows or `GENTLE_AI_CHANNEL=beta gentle-ai upgrade` on macOS/Linux. To return to stable, reinstall with the default installer.
+Requires **Go 1.24+**. To update later, `git pull` and re-run the `go build` command above.
 
 ### After install: project-level setup
 
@@ -116,39 +95,16 @@ Run `gentle-ai doctor` at any time for a read-only health check of your ecosyste
 
 ## Install
 
-### Recommended
+BIP supports exactly one install path: clone the fork and build from source with Go.
 
 ```bash
-# macOS / Linux
-brew tap Gentleman-Programming/homebrew-tap
-brew trust --formula gentleman-programming/tap/gentle-ai  # one-time, for Homebrew tap trust
-brew install gentle-ai
+git clone https://github.com/<your-org>/bip-ai.git
+cd bip-ai
+go build -o bip-ai ./cmd/gentle-ai
+# place bip-ai on your PATH
 ```
 
-```powershell
-# Windows
-irm https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.ps1 | iex
-```
-
-<details>
-<summary><strong>Other install methods</strong> (Go install)</summary>
-
-#### Go install (any platform with Go 1.24+)
-
-```bash
-go install github.com/gentleman-programming/gentle-ai/cmd/gentle-ai@latest
-```
-
-#### Windows alternatives
-
-Scoop is available, but it is a manual-update path. If you install with Scoop, update with `scoop update gentle-ai`; Gentle AI's built-in updater is designed for the PowerShell installer path.
-
-```powershell
-scoop bucket add gentleman https://github.com/Gentleman-Programming/scoop-bucket
-scoop install gentle-ai
-```
-
-</details>
+Requires **Go 1.24+**. Self-update is disabled for BIP; to update, `git pull` and rebuild.
 
 By default, `gentle-ai install` writes agent-scoped files to each selected agent's global config directory. To keep the Gentleman stack isolated to one project, run:
 
