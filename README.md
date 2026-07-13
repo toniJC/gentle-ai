@@ -1,31 +1,96 @@
 <div align="center">
 
-<img width="3276" height="1280" alt="Gentle-AI neon rose banner" src="docs/assets/brand/gentle-ai-banner.png" />
+<h1>BIP Agent</h1>
 
-<h1>Gentle-AI</h1>
-
-<p><strong>Gentle-AI — Ecosystem, Frameworks, Workflows for AI coding agents.</strong></p>
+<p><strong>From a business idea to reviewed code — with one thread that connects everything.</strong></p>
 
 <p>
-<a href="https://github.com/Gentleman-Programming/gentle-ai/releases"><img src="https://img.shields.io/github/v/release/Gentleman-Programming/gentle-ai" alt="Release"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+<img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT">
 <img src="https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go&logoColor=white" alt="Go 1.24+">
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey" alt="Platform">
+<img src="https://img.shields.io/badge/distribution-source%20only-informational" alt="Source only">
 </p>
 
 </div>
 
 ---
 
-## What It Does
+## What BIP Agent Is
 
-Gentle-AI is NOT an AI agent installer. Most agents are easy to install. It is an **ecosystem configurator** -- it takes whatever AI coding agent(s) you use and supercharges them with persistent memory, Spec-Driven Development workflows, curated coding skills, MCP servers, an AI provider switcher, a teaching-oriented persona with security-first permissions, and per-phase model assignment so each SDD step can run on a different model.
+BIP Agent is a **methodology layer** that mounts on top of the AI coding agents you already use (Claude Code, Cursor, OpenCode, and 13 more) and imposes a disciplined process on them: from the business problem to specifications, from specifications to implementation, and from implementation to adversarial review before deployment.
+
+It is **not** another code autocompleter. It ships as a single binary (`bip-ai`) and turns whatever agent you run into one with persistent memory, a Spec-Driven Development workflow, a client-facing planning layer, adversarial review, curated skills, and a teaching persona.
+
+**Core idea:** the AI executes; the person directs; BIP Agent provides the method that connects the two.
 
 **Before**: "I installed Claude Code / OpenCode / Cursor, but it's just a chatbot that writes code."
 
-**After**: Your agent now has memory, skills, workflow, MCP tools, and a persona that actually teaches you.
+**After**: your agent now has a method — planning, memory, spec-driven workflow, and a review that tries to break the code, not approve it.
 
-### 15 Supported Agents
+---
+
+## The Full Pipeline — idea to reviewed code
+
+Most tools start at implementation. BIP Agent covers the **whole chain**, not just one link:
+
+```
+BUSINESS IDEA
+      │  BIP Blueprint  (discovery → PRD → epics → user stories)
+      ▼
+SPECIFICATION  ───────────►  [intake bridge: validation + deterministic translation]
+      │  SDD  (propose → specify → design → tasks)
+      ▼
+IMPLEMENTATION
+      │  Test-driven development (the test is written first)
+      ▼
+ADVERSARIAL REVIEW
+      │  Judgment-Day (dual blind judge)  +  4R review
+      ▼
+DEPLOYED, VERIFIED CODE
+```
+
+Every link leaves a record: why it was built, which requirement it satisfies, who reviewed it, and what was verified. That traceability is auditable end to end.
+
+---
+
+## The Pillars
+
+### SDD — Spec-Driven Development
+
+The core engine. Every change flows through eight traceable phases: **Explore → Propose → Specify → Design → Tasks → Implement → Verify → Archive**. The result: every line of code can be traced back to the business requirement that originated it.
+
+### BIP Blueprint — the front planning layer
+
+The differentiator. It covers what happens **before** implementation, guiding a client — even a non-technical one, in self-service mode — from a raw idea to buildable specifications, across four phases:
+
+1. **Discovery** — product brief, PR/FAQ, market/domain/technical research.
+2. **Definition** — Product Requirements Document (create, edit, validate) and UX specification.
+3. **Breakdown** — epics and user stories with clear acceptance criteria.
+4. **Intake bridge** — validates and translates everything into the SDD engine with no loss of information.
+
+The **deterministic translation** is the key — it connects business language to engineering mechanically: epic → capability, user story → requirement, acceptance criterion → verifiable scenario. A validation filter rejects malformed input (an epic with no stories, a story with no acceptance criteria) before it contaminates the build. It is **14 specialized skills** working in a chain.
+
+### Judgment-Day — dual blind-judge adversarial review
+
+Two independent reviewers analyze the real code with the goal of **refuting** it, not approving it. Only what neither can break survives. This is the quality gate that catches what a green test suite hides.
+
+### 4R Review — four specialized lenses
+
+Every review can be approached from four angles: **Risk** (security, data exposure), **Resilience** (failures, recovery), **Readability** (clarity, maintainability), and **Reliability** (behavior, tests, regressions).
+
+### Persistent Memory (Engram)
+
+Context survives across sessions: architecture decisions, conventions, bug fixes, and discoveries are recorded and recalled automatically. Knowledge is not lost when the session closes.
+
+### Multi-agent orchestration (agent-teams)
+
+A coordinator delegates the real work to specialized sub-agents — exploration, implementation, review — keeping the thread thin and avoiding context overload.
+
+---
+
+## 16 Supported Agents
+
+One method over many agents, with no single-vendor lock-in.
 
 | Agent               |         Delegation Model         | Key Feature                                                     |
 | ------------------- | :------------------------------: | --------------------------------------------------------------- |
@@ -46,32 +111,15 @@ Gentle-AI is NOT an AI agent installer. Most agents are easy to install. It is a
 | **Pi**              | Full (package-managed subagents) | `gentle-pi` harness with persona/model commands + Engram memory |
 | **Hermes**          |         Detect-only              | YAML MCP config, SOUL.md persona; install manually first        |
 
-> **Note**: This project supersedes [Agent Teams Lite](https://github.com/Gentleman-Programming/agent-teams-lite) (now archived). Everything ATL provided is included here with better installation, automatic updates, and persistent memory.
-
-### Delegation Triggers
-
-Gentle-AI keeps the parent/orchestrator thread thin. Once a task stops being small, delegation or an explicit SDD phase boundary is expected rather than optional.
-
-| Trigger                                                                    | Expected behavior                                         |
-| -------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Reading 4+ files to understand a flow                                      | Delegate exploration or run an exploration phase.         |
-| Touching 2+ non-trivial files                                              | Use one writer or require fresh review before completion. |
-| Commit, push, or PR after code changes                                     | Run fresh review unless the diff is trivial (tier 1).     |
-| Wrong cwd, worktree/git accident, merge recovery, confusing test/env issue | Stop and run a fresh audit before continuing.             |
-| Long monolithic session with accumulating complexity                       | Pause and delegate, re-plan, or justify why not.          |
-| Adversarial review of diffs, conflicts, PR readiness, or incidents         | Use fresh context when the agent platform supports it.    |
-
-The goal is not ceremony. The goal is to avoid accidental chaos while preserving one responsible orchestrator and one writer thread.
-
 ---
 
 ## Quick Start
 
-BIP is distributed as source only. Self-update is off, so "updating" means pulling the latest commit and rebuilding.
+BIP Agent is distributed as **source only**. Self-update is off, so "updating" means pulling the latest commit and rebuilding.
 
 ```bash
-git clone https://github.com/<your-org>/bip-ai.git
-cd bip-ai
+git clone git@github.com:toniJC/bip-agent.git
+cd bip-agent
 go build -o bip-ai ./cmd/gentle-ai
 # place bip-ai on your PATH
 ```
@@ -80,39 +128,34 @@ Requires **Go 1.24+**. To update later, `git pull` and re-run the `go build` com
 
 ### After install: project-level setup
 
-Once your agents are configured, open your AI agent in a project and run these two commands to register the project context:
+Once your agents are configured, open your AI agent in a project and run these to register the project context:
 
-| Command                            | What it does                                                                | When to re-run                                                                 |
-| ---------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `/sdd-init`                        | Detects stack, testing capabilities, activates Strict TDD Mode if available | When your project adds/removes test frameworks, or first time in a new project |
-| `gentle-ai skill-registry refresh` | Scans installed skills and project conventions, builds the registry         | After installing/removing skills, or first time in a new project               |
+| Command                          | What it does                                                                | When to re-run                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `/sdd-init`                      | Detects stack, testing capabilities, activates Strict TDD Mode if available | When your project adds/removes test frameworks, or first time in a new project |
+| `bip-ai skill-registry refresh`  | Scans installed skills and project conventions, builds the registry         | After installing/removing skills, or first time in a new project               |
 
-These are **not required** for basic usage. The SDD orchestrator runs `/sdd-init` automatically if it detects no context. Startup hooks normally keep the skill registry fresh for agents that support hooks, including Codex, Claude Code, OpenCode, and Pi through `gentle-pi`. If you start Pi with `pi -ns`, startup skill loading/hooks are skipped, so run the registry refresh manually when you need updated project rules.
+These are **not required** for basic usage. The SDD orchestrator runs `/sdd-init` automatically if it detects no context. Startup hooks normally keep the skill registry fresh for agents that support them (Codex, Claude Code, OpenCode, and Pi via `gentle-pi`).
 
-Run `gentle-ai doctor` at any time for a read-only health check of your ecosystem (tool binaries, `state.json`, Engram reachability, disk space).
+Run `bip-ai doctor` at any time for a read-only health check of your ecosystem (tool binaries, `state.json`, Engram reachability, disk space).
 
 ---
 
 ## Install
 
-BIP supports exactly one install path: clone the fork and build from source with Go.
+By default, `bip-ai install` writes agent-scoped files to each selected agent's global config directory. To keep the stack isolated to one project, run:
 
 ```bash
-git clone https://github.com/<your-org>/bip-ai.git
-cd bip-ai
-go build -o bip-ai ./cmd/gentle-ai
-# place bip-ai on your PATH
+bip-ai install --scope=workspace
 ```
 
-Requires **Go 1.24+**. Self-update is disabled for BIP; to update, `git pull` and rebuild.
+Workspace scope applies to selected agents for agent-scoped files such as system prompts, skills, SDD agents, and persona files. Global-only integrations remain global by design.
 
-By default, `gentle-ai install` writes agent-scoped files to each selected agent's global config directory. To keep the Gentleman stack isolated to one project, run:
+To install the BIP Blueprint planning layer for a specific agent:
 
 ```bash
-gentle-ai install --scope=workspace
+bip-ai install --components bip-plan --agents claude-code --scope global
 ```
-
-Workspace scope is not Claude-only; it applies to selected agents for agent-scoped files such as system prompts, skills, SDD agents, and persona files. Global-only integrations remain global by design.
 
 ---
 
@@ -128,33 +171,21 @@ See [Backup & Rollback Guide](docs/rollback.md) for details.
 
 ### OpenCode SDD Profiles
 
-Assign different AI models to different SDD phases -- a powerful model for design, a fast one for implementation, a cheap one for exploration. OpenCode uses **`gentle-orchestrator`** as the base SDD conductor, and generated named profiles still appear as `sdd-orchestrator-{name}` entries.
+Assign different AI models to different SDD phases — a powerful model for design, a fast one for implementation, a cheap one for exploration. OpenCode uses **`gentle-orchestrator`** as the base SDD conductor, and generated named profiles appear as `sdd-orchestrator-{name}` entries.
 
 ```bash
-# Via CLI
-gentle-ai sync --profile cheap:openrouter/qwen/qwen3-30b-a3b:free
-gentle-ai sync --profile-phase cheap:sdd-design:anthropic/claude-sonnet-4-20250514
-
-# Or via TUI: gentle-ai → "OpenCode SDD Profiles" → Create
+bip-ai sync --profile cheap:openrouter/qwen/qwen3-30b-a3b:free
+bip-ai sync --profile-phase cheap:sdd-design:anthropic/claude-sonnet-4-20250514
 ```
-
-After creating a profile, open OpenCode and press **Tab** to switch between `gentle-orchestrator` (default) and your custom profiles.
-
-| What you need         | Use this                                                        |
-| --------------------- | --------------------------------------------------------------- |
-| Default SDD conductor | `gentle-orchestrator`                                           |
-| Legacy configs        | `sdd-orchestrator` is migrated to `gentle-orchestrator` on sync |
-| Named model profiles  | `sdd-orchestrator-cheap`, `sdd-orchestrator-premium`, etc.      |
 
 **Full guide**: [OpenCode SDD Profiles](docs/opencode-profiles.md)
 
 ### Engram (Persistent Memory)
 
-Your AI agent automatically remembers decisions, bugs, and context across sessions. You don't need to do anything -- but when you do:
+Your AI agent automatically remembers decisions, bugs, and context across sessions:
 
 ```bash
 engram projects list          # See all projects with memory counts
-engram projects consolidate   # Fix name drift ("my-app" vs "My-App")
 engram search "auth bug"      # Find a past decision from the terminal
 engram tui                    # Visual memory browser
 ```
@@ -167,50 +198,40 @@ engram tui                    # Visual memory browser
 
 | Topic                                              | Description                                                                             |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [Intended Usage](docs/intended-usage.md)           | How Gentle-AI is meant to be used — the mental model                                    |
+| [Intended Usage](docs/intended-usage.md)           | How BIP Agent is meant to be used — the mental model                                    |
 | [OpenCode SDD Profiles](docs/opencode-profiles.md) | Create and manage per-phase model profiles for OpenCode                                 |
 | [Engram Commands](docs/engram.md)                  | CLI commands, MCP tools, project management, team sharing                               |
 | [Codebase Guide](docs/CODEBASE-GUIDE.md)           | Maintainer map for repository ownership, architecture boundaries, and review guardrails |
 | [Agents](docs/agents.md)                           | Supported agents, feature matrix, config paths, and per-agent notes                     |
-| [Skill Registry](docs/skill-registry.md)           | Index-first skill discovery flow, delegation contract, and usage diagrams              |
+| [Skill Registry](docs/skill-registry.md)           | Index-first skill discovery flow, delegation contract, and usage diagrams               |
 | [Pi Agent](docs/pi.md)                             | Pi package stack, commands, persona, model assignment, and troubleshooting              |
 | [Components, Skills & Presets](docs/components.md) | All components, GGA behavior, skill catalog, and preset definitions                     |
 | [Usage](docs/usage.md)                             | Persona modes, interactive TUI, CLI flags, and dependency management                    |
 | [Backup & Rollback](docs/rollback.md)              | Backup retention, compression, dedup, pinning, and restore                              |
 | [Kiro IDE](docs/kiro.md)                           | Kiro-specific setup, config paths, native subagents, and SDD behavior                   |
 | [Platforms](docs/platforms.md)                     | Supported platforms, Windows notes, security verification, config paths                 |
-| [Architecture & Development](docs/architecture.md) | Codebase layout, testing, and relationship to Gentleman.Dots                            |
+| [Architecture & Development](docs/architecture.md) | Codebase layout, testing, and maintenance model                                         |
+| [Maintenance](MAINTENANCE.md)                      | How BIP Agent syncs with its upstream source                                            |
 
 ---
 
-## Community Highlights
+## Why It Matters
 
-This project gets better when the community builds on top of it.
-
-### Community Integrations
-
-- [sub-agent-statusline](https://github.com/Joaquinvesapa/sub-agent-statusline) — optional OpenCode TUI plugin that shows sub-agent activity, status, elapsed time, and token/context usage when OpenCode exposes it.
-- [sdd-engram-plugin](https://github.com/j0k3r-dev-rgl/sdd-engram-plugin) — optional OpenCode TUI plugin to manage SDD profiles and browse Engram memories directly from OpenCode, with runtime profile activation and no restart required.
-
-When you select OpenCode in the installer, Gentle-AI asks whether to register each community plugin and offers a browser shortcut to review the repository first. Gentle-AI only ensures `~/.config/opencode/tui.json` exists and adds the plugin package names to its `plugin` array; OpenCode installs/loads those packages the next time it starts. Once OpenCode has materialized a plugin under `~/.config/opencode/node_modules/`, `gentle-ai update` can compare its local `package.json` version with the plugin's GitHub releases.
-
-## Contributors
-
-This project exists because of the community. See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the full list.
-
-<a href="https://github.com/Gentleman-Programming/gentle-ai/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Gentleman-Programming/gentle-ai" />
-</a>
+- **Covers the whole cycle** (idea → reviewed code). Competitors start at the code; BIP Agent starts at the business.
+- **Method, not impulse.** Guided by specs, by tests, and by adversarial review.
+- **Agent-agnostic** (16 agents). No dependency on a single AI tool.
+- **Adversarial quality.** A green test suite is a smoke detector; BIP Agent also sends someone to try to light a fire.
+- **Persistent memory.** Context is not lost between sessions.
+- **Complete traceability.** From idea to code, auditable end to end.
 
 ---
 
-## Next Steps
+## Attribution
 
-- **Just installed?** Read [Intended Usage](docs/intended-usage.md) -- the one page that explains the mental model.
-- **Using OpenCode?** Set up [SDD Profiles](docs/opencode-profiles.md) to assign different models per phase.
-- **Using Pi?** Read [Pi Agent](docs/pi.md) for Pi commands, persona, model assignments, and package behavior.
-- **Want to share memory across machines?** Learn `engram sync` in the [Engram reference](docs/engram.md).
-- **Ready to contribute?** Check [CONTRIBUTING.md](CONTRIBUTING.md) and the [open issues](https://github.com/Gentleman-Programming/gentle-ai/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3Aapproved%22).
+BIP Agent is a private, standalone white-label product derived from
+[`Gentleman-Programming/gentle-ai`](https://github.com/Gentleman-Programming/gentle-ai)
+under the MIT license, extended with the BIP Blueprint planning layer and a
+BIP-owned method. See [MAINTENANCE.md](MAINTENANCE.md) for the upstream sync model.
 
 ---
 
