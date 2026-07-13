@@ -282,7 +282,7 @@ func TestSnapshotBuilderExactRevisionIgnoresReplacementObjects(t *testing.T) {
 func initSnapshotRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	gitSnapshot(t, repo, "init")
+	gitSnapshot(t, repo, "init", "-b", "master")
 	gitSnapshot(t, repo, "config", "user.email", "snapshot@example.com")
 	gitSnapshot(t, repo, "config", "user.name", "Snapshot Test")
 	writeSnapshotFile(t, repo, "tracked.txt", "base\n")
