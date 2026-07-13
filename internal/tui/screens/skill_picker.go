@@ -3,7 +3,6 @@ package screens
 import (
 	"strings"
 
-	"github.com/gentleman-programming/gentle-ai/internal/components/skills"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 	"github.com/gentleman-programming/gentle-ai/internal/tui/styles"
 )
@@ -27,27 +26,39 @@ var sddSkillIDs = []model.SkillID{
 var foundationSkillIDs = []model.SkillID{
 	model.SkillGoTesting,
 	model.SkillCreator,
+	model.SkillImprover,
 	model.SkillBranchPR,
 	model.SkillIssueCreation,
+	model.SkillSkillRegistry,
+	model.SkillChainedPR,
+	model.SkillCognitiveDoc,
+	model.SkillCommentWriter,
+	model.SkillWorkUnitCommits,
 }
 
 // skillLabels maps each SkillID to a human-readable display label.
 var skillLabels = map[model.SkillID]string{
-	model.SkillSDDInit:       "SDD Init",
-	model.SkillSDDExplore:    "SDD Explore",
-	model.SkillSDDPropose:    "SDD Propose",
-	model.SkillSDDSpec:       "SDD Spec",
-	model.SkillSDDDesign:     "SDD Design",
-	model.SkillSDDTasks:      "SDD Tasks",
-	model.SkillSDDApply:      "SDD Apply",
-	model.SkillSDDVerify:     "SDD Verify",
-	model.SkillSDDArchive:    "SDD Archive",
-	model.SkillSDDOnboard:    "SDD Onboard",
-	model.SkillJudgmentDay:   "Judgment Day",
-	model.SkillGoTesting:     "Go Testing",
-	model.SkillCreator:       "Skill Creator",
-	model.SkillBranchPR:      "Branch & PR",
-	model.SkillIssueCreation: "Issue Creation",
+	model.SkillSDDInit:         "SDD Init",
+	model.SkillSDDExplore:      "SDD Explore",
+	model.SkillSDDPropose:      "SDD Propose",
+	model.SkillSDDSpec:         "SDD Spec",
+	model.SkillSDDDesign:       "SDD Design",
+	model.SkillSDDTasks:        "SDD Tasks",
+	model.SkillSDDApply:        "SDD Apply",
+	model.SkillSDDVerify:       "SDD Verify",
+	model.SkillSDDArchive:      "SDD Archive",
+	model.SkillSDDOnboard:      "SDD Onboard",
+	model.SkillJudgmentDay:     "Judgment Day",
+	model.SkillGoTesting:       "Go Testing",
+	model.SkillCreator:         "Skill Creator",
+	model.SkillImprover:        "Skill Improver",
+	model.SkillBranchPR:        "Branch & PR",
+	model.SkillIssueCreation:   "Issue Creation",
+	model.SkillSkillRegistry:   "Skill Registry",
+	model.SkillChainedPR:       "Chained PR",
+	model.SkillCognitiveDoc:    "Cognitive Doc Design",
+	model.SkillCommentWriter:   "Comment Writer",
+	model.SkillWorkUnitCommits: "Work Unit Commits",
 }
 
 // SkillPickerOptions returns the action buttons shown after the skill checkboxes.
@@ -55,9 +66,15 @@ func SkillPickerOptions() []string {
 	return []string{"Continue", "Back"}
 }
 
-// AllSkillsOrdered returns all skills in display order: SDD group first, then Foundation.
+// AllSkillsOrdered returns all skills in display order: SDD group first, then
+// Foundation. Derived from the SAME local groups rendered by
+// RenderSkillPicker so navigable-row indices (tui/model.go cursor math)
+// always map to a real, visible checkbox.
 func AllSkillsOrdered() []model.SkillID {
-	return skills.AllSkillIDs()
+	all := make([]model.SkillID, 0, len(sddSkillIDs)+len(foundationSkillIDs))
+	all = append(all, sddSkillIDs...)
+	all = append(all, foundationSkillIDs...)
+	return all
 }
 
 // SkillPickerOptionCount returns the total number of navigable rows on the skill picker screen.
