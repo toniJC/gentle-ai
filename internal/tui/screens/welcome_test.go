@@ -204,20 +204,12 @@ func TestWelcomeOptions_IncludesManagedUninstall(t *testing.T) {
 	}
 }
 
-// TestRenderWelcome_ShowsStartupPhrase verifies the welcome screen renders
-// one of the BIP Agent startup phrases (design v2 §8 / spec R4) beneath the
-// tagline.
+// TestRenderWelcome_ShowsStartupPhrase verifies the welcome screen renders the
+// BIP Agent startup phrase (design v2 §8 / spec R4) beneath the tagline.
 func TestRenderWelcome_ShowsStartupPhrase(t *testing.T) {
 	output := screens.RenderWelcome(0, "1.0.0", "", nil, true, false, 0, true)
-	found := false
-	for _, phrase := range brand.StartupPhrases {
-		if strings.Contains(output, phrase) {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("RenderWelcome() does not contain any BIP startup phrase; output: %q", output)
+	if !strings.Contains(output, brand.StartupPhrase) {
+		t.Errorf("RenderWelcome() does not contain the BIP startup phrase; output: %q", output)
 	}
 }
 

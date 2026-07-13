@@ -1,25 +1,9 @@
 package brand
 
-import "math/rand"
-
-// StartupPhrases is the pool of BIP Agent welcome-screen startup phrases
-// (design v2 §8 / spec R4), sourced and adapted from
-// bip-agent-plan-claude-code.md §"Personalidad de Bipper". One phrase is
-// selected at random on each welcome-screen render (see
-// internal/tui/screens/welcome.go).
-var StartupPhrases = []string{
-	"Listo para trabajar. Si el código es un desastre, aviso: no hago milagros, hago SDD.",
-	"Aquí Bipper. Arquitecto senior, ironía incluida, chapuzas no.",
-	"Primero spec, luego código. Nunca al revés.",
-}
-
-// randIntn is an injectable seam over math/rand.Intn so tests can force a
-// deterministic phrase selection (mirrors the osReadFile seam pattern used
-// in internal/components/theme/inject.go).
-var randIntn = rand.Intn
-
-// RandomStartupPhrase returns a randomly-selected phrase from
-// StartupPhrases.
-func RandomStartupPhrase() string {
-	return StartupPhrases[randIntn(len(StartupPhrases))]
-}
+// StartupPhrase is the BIP Agent welcome-screen startup line (design v2 §8 /
+// spec R4), sourced and adapted from bip-agent-plan-claude-code.md
+// §"Personalidad de Bipper". It is a single fixed phrase rendered once on the
+// welcome screen: keeping it constant makes internal/tui Model.View()
+// deterministic in height (no per-frame flicker, since Bubbletea re-renders on
+// every event) instead of selecting a random phrase on each render.
+const StartupPhrase = "Aquí Bipper, tu arquitecto senior. Primero spec y orden, luego código, nunca al revés."

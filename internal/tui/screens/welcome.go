@@ -89,7 +89,7 @@ func RenderWelcomeWithAdvisory(cursor int, version string, updateBanner string, 
 	b.WriteString("\n\n")
 	b.WriteString(styles.SubtextStyle.Render(styles.Tagline(version)))
 	b.WriteString("\n")
-	b.WriteString(styles.SubtextStyle.Render(brand.RandomStartupPhrase()))
+	b.WriteString(styles.SubtextStyle.Render(brand.StartupPhrase))
 	b.WriteString("\n")
 
 	if updateBanner != "" {
