@@ -17,6 +17,10 @@ import (
 // flag locally, rather than rewriting every positional assertion in
 // check_test.go. See spec R8.
 func TestMain(m *testing.M) {
+	if err := os.Unsetenv("GENTLE_AI_CHANNEL"); err != nil {
+		panic(err)
+	}
+
 	original := brand.SelfUpdateEnabled
 	brand.SelfUpdateEnabled = true
 	Tools = buildTools()
