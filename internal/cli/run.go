@@ -19,6 +19,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/internal/brand"
+	"github.com/gentleman-programming/gentle-ai/internal/components/bipplan"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/internal/components/gga"
@@ -1091,6 +1092,13 @@ func (s componentApplyStep) Run() error {
 		return nil
 	case model.ComponentSkills:
 		skillIDs := selectedSkillIDs(s.selection)
+		// Ownership guard (design Rev 2 D8, judgment-day A-007): when
+		// ComponentBIPPlan is also selected, it owns writing the 14
+		// bip-plan-* skills exclusively. Filter them out here so both
+		// components never write the same skill files.
+		if s.selection.HasComponent(model.ComponentBIPPlan) {
+			skillIDs = filterOutBIPPlanSkills(skillIDs)
+		}
 		if len(skillIDs) == 0 {
 			return nil
 		}
@@ -1098,6 +1106,14 @@ func (s componentApplyStep) Run() error {
 			targetDir := componentInjectionDirScoped(s.homeDir, s.workspaceDir, s.scope, adapter)
 			if _, err := skills.Inject(targetDir, adapter, skillIDs); err != nil {
 				return fmt.Errorf("inject skills for %q: %w", adapter.Agent(), err)
+			}
+		}
+		return nil
+	case model.ComponentBIPPlan:
+		for _, adapter := range adapters {
+			targetDir := componentInjectionDirScoped(s.homeDir, s.workspaceDir, s.scope, adapter)
+			if _, err := bipplan.Inject(targetDir, adapter); err != nil {
+				return fmt.Errorf("inject bip-plan for %q: %w", adapter.Agent(), err)
 			}
 		}
 		return nil
@@ -1355,6 +1371,26 @@ func selectedSkillIDs(selection model.Selection) []model.SkillID {
 	}
 
 	return skills.SkillsForPreset(selection.Preset)
+}
+
+// filterOutBIPPlanSkills removes bip-plan-* skill IDs from skillIDs. Used by
+// the ComponentSkills ownership guard (design Rev 2 D8) so those skills are
+// written exactly once, by the ComponentBIPPlan component, when both are
+// selected together.
+func filterOutBIPPlanSkills(skillIDs []model.SkillID) []model.SkillID {
+	bipPlanIDs := skills.BIPPlanSkillIDs()
+	isBIPPlan := make(map[model.SkillID]bool, len(bipPlanIDs))
+	for _, id := range bipPlanIDs {
+		isBIPPlan[id] = true
+	}
+
+	filtered := make([]model.SkillID, 0, len(skillIDs))
+	for _, id := range skillIDs {
+		if !isBIPPlan[id] {
+			filtered = append(filtered, id)
+		}
+	}
+	return filtered
 }
 
 func backupTargets(homeDir, workspaceDir string, scope InstallScope, selection model.Selection, resolved planner.ResolvedPlan) []string {

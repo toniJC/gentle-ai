@@ -47,6 +47,14 @@ const (
 	ComponentOpenCodeGentleLogo ComponentID = "opencode-gentle-logo"
 )
 
+// --- BIP Blueprint planning layer (additive; do not merge into block above) ---
+// Dedicated trailing const block per design Rev 2 D6: keeps the ComponentBIPPlan
+// addition isolated in its own hunk to localize rebase collisions
+// (judgment-day A-005/B-009). Do NOT append this to the ComponentID block above.
+const (
+	ComponentBIPPlan ComponentID = "bip-plan"
+)
+
 type UninstallMode string
 
 const (
