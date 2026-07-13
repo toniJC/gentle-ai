@@ -31,6 +31,35 @@ var foundationSkills = []model.SkillID{
 	model.SkillWorkUnitCommits,
 }
 
+// bipPlanSkills are the 14 BIP Blueprint planning-layer skills (design Rev 2
+// D2). They are deliberately NOT part of sddSkills/foundationSkills: they
+// stay OUT of AllSkillIDs() and PresetFullGentleman so the golden preset
+// tests (TestSkillsForPresetFullIncludesAll, golden_test.go TestGoldenConfigs)
+// remain unaffected (D3/D4). Reachability is opt-in only, via
+// catalog.MVPSkills() (CLI --skills) and the TUI skill picker's third group.
+var bipPlanSkills = []model.SkillID{
+	model.SkillBIPPlanOnboard,
+	model.SkillBIPPlanBrief,
+	model.SkillBIPPlanPRFAQ,
+	model.SkillBIPPlanResearchMarket,
+	model.SkillBIPPlanResearchDomain,
+	model.SkillBIPPlanResearchTechnical,
+	model.SkillBIPPlanPRDCreate,
+	model.SkillBIPPlanPRDEdit,
+	model.SkillBIPPlanPRDValidate,
+	model.SkillBIPPlanUXFlows,
+	model.SkillBIPPlanUXJourneys,
+	model.SkillBIPPlanUXValidate,
+	model.SkillBIPPlanEpicsStories,
+	model.SkillBIPPlanIntake,
+}
+
+// BIPPlanSkillIDs returns the 14 opt-in BIP Blueprint planning-layer skill
+// IDs. These are intentionally excluded from AllSkillIDs()/SkillsForPreset().
+func BIPPlanSkillIDs() []model.SkillID {
+	return copySkills(bipPlanSkills)
+}
+
 // SkillsForPreset returns which skills should be installed for a given preset.
 //
 //   - "minimal" / PresetMinimal:       SDD skills only

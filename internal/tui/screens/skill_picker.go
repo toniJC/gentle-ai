@@ -36,29 +36,64 @@ var foundationSkillIDs = []model.SkillID{
 	model.SkillWorkUnitCommits,
 }
 
+// bipPlanSkillIDs are the 14 opt-in BIP Blueprint planning-layer skills shown
+// in the third group (design Rev 2 D2/D3). They are deliberately absent from
+// AllSkillIDs()/PresetFullGentleman (see internal/components/skills/presets.go);
+// this is their only reachable client-facing install path in the TUI.
+var bipPlanSkillIDs = []model.SkillID{
+	model.SkillBIPPlanOnboard,
+	model.SkillBIPPlanBrief,
+	model.SkillBIPPlanPRFAQ,
+	model.SkillBIPPlanResearchMarket,
+	model.SkillBIPPlanResearchDomain,
+	model.SkillBIPPlanResearchTechnical,
+	model.SkillBIPPlanPRDCreate,
+	model.SkillBIPPlanPRDEdit,
+	model.SkillBIPPlanPRDValidate,
+	model.SkillBIPPlanUXFlows,
+	model.SkillBIPPlanUXJourneys,
+	model.SkillBIPPlanUXValidate,
+	model.SkillBIPPlanEpicsStories,
+	model.SkillBIPPlanIntake,
+}
+
 // skillLabels maps each SkillID to a human-readable display label.
 var skillLabels = map[model.SkillID]string{
-	model.SkillSDDInit:         "SDD Init",
-	model.SkillSDDExplore:      "SDD Explore",
-	model.SkillSDDPropose:      "SDD Propose",
-	model.SkillSDDSpec:         "SDD Spec",
-	model.SkillSDDDesign:       "SDD Design",
-	model.SkillSDDTasks:        "SDD Tasks",
-	model.SkillSDDApply:        "SDD Apply",
-	model.SkillSDDVerify:       "SDD Verify",
-	model.SkillSDDArchive:      "SDD Archive",
-	model.SkillSDDOnboard:      "SDD Onboard",
-	model.SkillJudgmentDay:     "Judgment Day",
-	model.SkillGoTesting:       "Go Testing",
-	model.SkillCreator:         "Skill Creator",
-	model.SkillImprover:        "Skill Improver",
-	model.SkillBranchPR:        "Branch & PR",
-	model.SkillIssueCreation:   "Issue Creation",
-	model.SkillSkillRegistry:   "Skill Registry",
-	model.SkillChainedPR:       "Chained PR",
-	model.SkillCognitiveDoc:    "Cognitive Doc Design",
-	model.SkillCommentWriter:   "Comment Writer",
-	model.SkillWorkUnitCommits: "Work Unit Commits",
+	model.SkillSDDInit:                  "SDD Init",
+	model.SkillSDDExplore:               "SDD Explore",
+	model.SkillSDDPropose:               "SDD Propose",
+	model.SkillSDDSpec:                  "SDD Spec",
+	model.SkillSDDDesign:                "SDD Design",
+	model.SkillSDDTasks:                 "SDD Tasks",
+	model.SkillSDDApply:                 "SDD Apply",
+	model.SkillSDDVerify:                "SDD Verify",
+	model.SkillSDDArchive:               "SDD Archive",
+	model.SkillSDDOnboard:               "SDD Onboard",
+	model.SkillJudgmentDay:              "Judgment Day",
+	model.SkillGoTesting:                "Go Testing",
+	model.SkillCreator:                  "Skill Creator",
+	model.SkillImprover:                 "Skill Improver",
+	model.SkillBranchPR:                 "Branch & PR",
+	model.SkillIssueCreation:            "Issue Creation",
+	model.SkillSkillRegistry:            "Skill Registry",
+	model.SkillChainedPR:                "Chained PR",
+	model.SkillCognitiveDoc:             "Cognitive Doc Design",
+	model.SkillCommentWriter:            "Comment Writer",
+	model.SkillWorkUnitCommits:          "Work Unit Commits",
+	model.SkillBIPPlanOnboard:           "BIP Plan: Onboard",
+	model.SkillBIPPlanBrief:             "BIP Plan: Brief",
+	model.SkillBIPPlanPRFAQ:             "BIP Plan: PR/FAQ",
+	model.SkillBIPPlanResearchMarket:    "BIP Plan: Market Research",
+	model.SkillBIPPlanResearchDomain:    "BIP Plan: Domain Research",
+	model.SkillBIPPlanResearchTechnical: "BIP Plan: Technical Research",
+	model.SkillBIPPlanPRDCreate:         "BIP Plan: PRD Create",
+	model.SkillBIPPlanPRDEdit:           "BIP Plan: PRD Edit",
+	model.SkillBIPPlanPRDValidate:       "BIP Plan: PRD Validate",
+	model.SkillBIPPlanUXFlows:           "BIP Plan: UX Flows",
+	model.SkillBIPPlanUXJourneys:        "BIP Plan: UX Journeys",
+	model.SkillBIPPlanUXValidate:        "BIP Plan: UX Validate",
+	model.SkillBIPPlanEpicsStories:      "BIP Plan: Epics & Stories",
+	model.SkillBIPPlanIntake:            "BIP Plan: Intake",
 }
 
 // SkillPickerOptions returns the action buttons shown after the skill checkboxes.
@@ -67,13 +102,15 @@ func SkillPickerOptions() []string {
 }
 
 // AllSkillsOrdered returns all skills in display order: SDD group first, then
-// Foundation. Derived from the SAME local groups rendered by
-// RenderSkillPicker so navigable-row indices (tui/model.go cursor math)
-// always map to a real, visible checkbox.
+// Foundation, then the opt-in BIP Blueprint group. Derived from the SAME
+// three local groups rendered by RenderSkillPicker so navigable-row indices
+// (tui/model.go cursor math) always map to a real, visible checkbox
+// (judgment-day risk: pre-existing count coupling — see design Rev 2 D3).
 func AllSkillsOrdered() []model.SkillID {
-	all := make([]model.SkillID, 0, len(sddSkillIDs)+len(foundationSkillIDs))
+	all := make([]model.SkillID, 0, len(sddSkillIDs)+len(foundationSkillIDs)+len(bipPlanSkillIDs))
 	all = append(all, sddSkillIDs...)
 	all = append(all, foundationSkillIDs...)
+	all = append(all, bipPlanSkillIDs...)
 	return all
 }
 
@@ -117,6 +154,20 @@ func RenderSkillPicker(selectedSkills []model.SkillID, cursor int) string {
 
 	for i, skillID := range foundationSkillIDs {
 		idx := len(sddSkillIDs) + i
+		_, checked := selectedSet[skillID]
+		focused := idx == cursor
+		label := skillLabelFor(skillID)
+		b.WriteString(renderCheckbox(label, checked, focused))
+	}
+
+	b.WriteString("\n")
+
+	// ── BIP Blueprint (opt-in) group ─────────────────────────────────────────
+	b.WriteString(styles.HeadingStyle.Render("BIP Blueprint (opt-in)"))
+	b.WriteString("\n")
+
+	for i, skillID := range bipPlanSkillIDs {
+		idx := len(sddSkillIDs) + len(foundationSkillIDs) + i
 		_, checked := selectedSet[skillID]
 		focused := idx == cursor
 		label := skillLabelFor(skillID)
