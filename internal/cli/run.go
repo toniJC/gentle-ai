@@ -1532,6 +1532,26 @@ func componentPathsWithWorkspaceScoped(homeDir, workspaceDir string, scope Insta
 					paths = append(paths, path)
 				}
 			}
+		case model.ComponentBIPPlan:
+			// Mirror ComponentSkills so re-injected bip-plan skills are covered
+			// by the pre-sync backup snapshot. Without this, syncBackupTargets
+			// returns no paths for bip-plan and a user-edited bip-plan skill
+			// could be overwritten by sync with no rollback available.
+			//
+			// bip-plan is opt-in: sync only re-applies it for adapters that
+			// already have the skills installed (see componentSyncStep /
+			// bipPlanInstalledForAdapter). The path list MUST mirror that gate,
+			// otherwise post-sync verification would demand files sync never
+			// writes for adapters that never opted in.
+			if !bipPlanInstalledForAdapter(homeDir, adapter) {
+				continue
+			}
+			for _, skillID := range skills.BIPPlanSkillIDs() {
+				path := skills.SkillPathForAgent(targetDir, adapter, skillID)
+				if path != "" {
+					paths = append(paths, path)
+				}
+			}
 		case model.ComponentContext7:
 			switch adapter.MCPStrategy() {
 			case model.StrategySeparateMCPFiles:

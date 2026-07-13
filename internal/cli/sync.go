@@ -18,6 +18,7 @@ import (
 	opencodeagent "github.com/gentleman-programming/gentle-ai/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/internal/brand"
+	"github.com/gentleman-programming/gentle-ai/internal/components/bipplan"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
@@ -290,6 +291,9 @@ func BuildSyncSelection(flags SyncFlags, agentIDs []model.AgentID) model.Selecti
 		model.ComponentContext7,
 		model.ComponentGGA,
 		model.ComponentSkills,
+		// BIP Blueprint is opt-in: the sync step only re-applies it for agents
+		// that already have bip-plan skills installed (see componentSyncStep).
+		model.ComponentBIPPlan,
 	}
 
 	if flags.IncludePermissions {
@@ -803,6 +807,23 @@ func (s componentSyncStep) Run() error {
 		}
 		return nil
 
+	case model.ComponentBIPPlan:
+		// Opt-in: only re-sync bip-plan skills for adapters that already have
+		// them installed (judgment-day B-006 — "installed component re-synced").
+		// A sync must NOT force-install the opt-in planning layer for users who
+		// never selected it (preserves the B-005 opt-in contract).
+		for _, adapter := range adapters {
+			if !bipPlanInstalledForAdapter(s.homeDir, adapter) {
+				continue
+			}
+			res, err := bipplan.Inject(s.homeDir, adapter)
+			if err != nil {
+				return fmt.Errorf("sync bip-plan for %q: %w", adapter.Agent(), err)
+			}
+			s.countChanged(boolToInt(res.Changed), res.Files...)
+		}
+		return nil
+
 	case model.ComponentGGA:
 		// Sync: ensure runtime assets are current and inject config.
 		// NO binary install.
@@ -873,6 +894,27 @@ func (s componentSyncStep) Run() error {
 		// Persona and any unknown components are out of sync scope.
 		return fmt.Errorf("component %q is not supported in sync runtime", s.component)
 	}
+}
+
+// bipPlanInstalledForAdapter reports whether the opt-in BIP Blueprint planning
+// skills are already installed for the given adapter, i.e. at least one
+// bip-plan-* skill directory exists under the adapter's skills dir. Sync uses
+// this to re-apply bip-plan ONLY for users who previously opted in, never to
+// force-install it (judgment-day B-005/B-006).
+func bipPlanInstalledForAdapter(homeDir string, adapter agents.Adapter) bool {
+	if !adapter.SupportsSkills() {
+		return false
+	}
+	skillDir := adapter.SkillsDir(homeDir)
+	if skillDir == "" {
+		return false
+	}
+	for _, id := range skills.BIPPlanSkillIDs() {
+		if _, err := os.Stat(filepath.Join(skillDir, string(id))); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // countChanged records candidate changed paths from an aggregate injector result.

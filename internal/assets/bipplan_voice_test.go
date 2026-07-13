@@ -2,6 +2,7 @@ package assets
 
 import (
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -71,23 +72,48 @@ var bannedJargonTerms = []string{
 	"RICE score",
 }
 
-// checkBannedJargon fails t if term appears in content without an inline
-// plain-language definition nearby on the same line (heuristic: the term's
-// line must also contain a parenthetical or an explanatory cue like "i.e."
-// or "means" or "—" right after it).
+// checkBannedJargon fails t if term appears as a WHOLE WORD in content without
+// an inline plain-language definition that follows the term on the same line.
+//
+// Word-boundary matching (\bTERM\b) avoids false positives where the term is a
+// substring of an ordinary word — e.g. "SOM" in "SOMe", "SAM" in "SAMple". The
+// definition heuristic is tightened: the explanatory cue (a parenthetical, a
+// dash/colon gloss, or "i.e."/"means"/"meaning") must appear AFTER the term on
+// the line, not merely anywhere on the line, so an unrelated parenthetical
+// elsewhere in the sentence no longer counts as a definition.
 func checkBannedJargon(t *testing.T, path, content, term string) {
 	t.Helper()
 
+	pattern := regexp.MustCompile(`\b` + regexp.QuoteMeta(term) + `\b`)
+
 	for _, line := range strings.Split(content, "\n") {
-		if !strings.Contains(line, term) {
+		loc := pattern.FindStringIndex(line)
+		if loc == nil {
 			continue
 		}
-		if strings.Contains(line, "(") && strings.Contains(line, ")") {
-			continue // parenthetical inline definition present
-		}
-		if strings.Contains(line, "i.e.") || strings.Contains(line, "means") || strings.Contains(line, "meaning") {
+
+		after := line[loc[1]:]
+		if hasInlineDefinition(after) {
 			continue
 		}
-		t.Errorf("%s: uses banned jargon %q without an inline plain-language definition on the same line: %q", path, term, strings.TrimSpace(line))
+
+		t.Errorf("%s: uses banned jargon %q without an inline plain-language definition after it on the same line: %q", path, term, strings.TrimSpace(line))
 	}
+}
+
+// hasInlineDefinition reports whether the text following a jargon term on the
+// same line carries a plain-language gloss: a parenthetical "(...)", an "i.e."
+// clause, a "means"/"meaning" clause, or a dash/colon gloss.
+func hasInlineDefinition(after string) bool {
+	if strings.Contains(after, "(") && strings.Contains(after, ")") {
+		return true
+	}
+	if strings.Contains(after, "i.e.") || strings.Contains(after, "means") || strings.Contains(after, "meaning") {
+		return true
+	}
+	trimmed := strings.TrimLeft(after, " ")
+	if strings.HasPrefix(trimmed, "—") || strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, ":") {
+		return true
+	}
+	return false
 }

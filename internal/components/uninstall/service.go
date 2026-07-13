@@ -18,6 +18,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/internal/components/gga"
 	"github.com/gentleman-programming/gentle-ai/internal/components/sdd"
+	"github.com/gentleman-programming/gentle-ai/internal/components/skills"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 	"github.com/gentleman-programming/gentle-ai/internal/state"
 )
@@ -88,6 +89,7 @@ var (
 		model.ComponentClaudeTheme,
 		model.ComponentOpenCodeGentleLogo,
 		model.ComponentGGA,
+		model.ComponentBIPPlan,
 	}
 	fullAgentRemovalComponents = []model.ComponentID{
 		model.ComponentPersona,
@@ -701,6 +703,20 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			}
 			ops = append(ops, removeDirIfEmpty(agentsDir))
 		}
+	case model.ComponentBIPPlan:
+		if !adapter.SupportsSkills() {
+			break
+		}
+		skillDir := adapter.SkillsDir(homeDir)
+		if skillDir == "" {
+			break
+		}
+		for _, skillID := range skills.BIPPlanSkillIDs() {
+			dirPath := filepath.Join(skillDir, string(skillID))
+			targets = append(targets, dirPath)
+			ops = append(ops, removeTree(dirPath))
+		}
+		ops = append(ops, removeDirIfEmpty(skillDir))
 	case model.ComponentGGA:
 		for _, path := range globalBackupTargets(homeDir) {
 			targets = append(targets, path)

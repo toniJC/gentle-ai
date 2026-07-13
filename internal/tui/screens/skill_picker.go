@@ -114,6 +114,18 @@ func AllSkillsOrdered() []model.SkillID {
 	return all
 }
 
+// DefaultSelectedSkills returns the skills pre-checked when the custom skill
+// picker opens: SDD + Foundation groups, but NOT the BIP Blueprint group. The
+// bip-plan group is opt-in (matching the "BIP Blueprint (opt-in)" heading and
+// the component picker, which renders bip-plan unchecked) — it stays navigable
+// and selectable, just not pre-selected (judgment-day B-005).
+func DefaultSelectedSkills() []model.SkillID {
+	selected := make([]model.SkillID, 0, len(sddSkillIDs)+len(foundationSkillIDs))
+	selected = append(selected, sddSkillIDs...)
+	selected = append(selected, foundationSkillIDs...)
+	return selected
+}
+
 // SkillPickerOptionCount returns the total number of navigable rows on the skill picker screen.
 func SkillPickerOptionCount() int {
 	return len(AllSkillsOrdered()) + len(SkillPickerOptions())
@@ -125,7 +137,7 @@ func RenderSkillPicker(selectedSkills []model.SkillID, cursor int) string {
 
 	b.WriteString(styles.TitleStyle.Render("Select Skills"))
 	b.WriteString("\n\n")
-	b.WriteString(styles.SubtextStyle.Render("Toggle skills with enter or space. All are pre-selected by default."))
+	b.WriteString(styles.SubtextStyle.Render("Toggle skills with enter or space. SDD and Foundation skills are pre-selected; BIP Blueprint is opt-in."))
 	b.WriteString("\n\n")
 
 	selectedSet := make(map[model.SkillID]struct{}, len(selectedSkills))

@@ -4033,11 +4033,12 @@ func openBrowserCmd(url string) tea.Cmd {
 	}
 }
 
-// initSkillPicker pre-selects ALL available skills (custom mode default).
+// initSkillPicker pre-selects the default skill set (SDD + Foundation groups).
+// The BIP Blueprint group is opt-in and left unchecked (judgment-day B-005).
 func (m *Model) initSkillPicker() {
-	all := screens.AllSkillsOrdered()
-	m.SkillPicker = make([]model.SkillID, len(all))
-	copy(m.SkillPicker, all)
+	defaults := screens.DefaultSelectedSkills()
+	m.SkillPicker = make([]model.SkillID, len(defaults))
+	copy(m.SkillPicker, defaults)
 }
 
 // shouldShowSkillPickerScreen returns true when the custom preset is active
