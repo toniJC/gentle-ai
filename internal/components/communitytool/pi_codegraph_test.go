@@ -131,7 +131,13 @@ func TestPiCodeGraphUninstallPreservesDriftedOwnedChild(t *testing.T) {
 }
 
 func TestPiCodeGraphRootValidationRejectsUnsafeRoots(t *testing.T) {
-	home := t.TempDir()
+	// Canonicalize the temp dir: on macOS t.TempDir() lives under /var/folders
+	// which symlinks to /private/var, while `git rev-parse --show-toplevel`
+	// returns the resolved /private/var path. Compare against the canonical form.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	valid := filepath.Join(home, "repo")
 	if output, err := exec.Command("git", "init", valid).CombinedOutput(); err != nil {
 		t.Fatalf("git init %q: %v\n%s", valid, err, output)

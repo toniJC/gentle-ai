@@ -9,8 +9,21 @@ import (
 	"testing"
 )
 
+// codeGraphTestDir returns a symlink-resolved temp directory. On macOS
+// t.TempDir() lives under /var/folders which symlinks to /private/var; the
+// production code canonicalizes paths via filepath.EvalSymlinks, so tests must
+// compare against the canonical form to avoid /var-vs-/private/var mismatches.
+func codeGraphTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestRunCodeGraphInitValidatesCanonicalProjectAndPropagatesInitFailure(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := codeGraphTestDir(t)
 	root := filepath.Join(workspace, "project")
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -58,7 +71,7 @@ func TestRunCodeGraphInitValidatesCanonicalProjectAndPropagatesInitFailure(t *te
 }
 
 func TestRunCodeGraphInitRejectsUnsafeOrUnrecognizedRoots(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := codeGraphTestDir(t)
 	home := filepath.Join(workspace, "home")
 	temp := filepath.Join(workspace, "temporary")
 	for _, path := range []string{home, temp} {
@@ -105,7 +118,7 @@ func TestRunCodeGraphInitRejectsUnsafeOrUnrecognizedRoots(t *testing.T) {
 }
 
 func TestRunCodeGraphInitAcceptsProjectBelowHome(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := codeGraphTestDir(t)
 	home := filepath.Join(workspace, "home")
 	root := filepath.Join(home, "work", "project-feature")
 	if err := os.MkdirAll(root, 0o755); err != nil {
