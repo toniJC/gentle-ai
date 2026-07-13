@@ -1060,7 +1060,7 @@ func ensurePreservedOpenCodeDelegationHardGates(prompt string) string {
 		"use fresh context for adversarial review of diffs, conflicts, PR readiness, and incidents",
 		"run fresh adversarial lenses only inside one explicit review/start(target); PR readiness and incidents validate the receipt",
 		"before commit, push, or PR after code changes, run the concrete review lens(es) selected by Review Lens Selection unless the diff is trivial (tier 1)",
-		"before commit, push, PR, or release, validate the same content-bound receipt with native `gentle-ai review validate --gate <gate> --cwd <repo>`; never create a review budget at the gate",
+		"before commit, push, PR, or release, validate the same content-bound receipt with native `"+brand.CLIName+" review validate --gate <gate> --cwd <repo>`; never create a review budget at the gate",
 		"after wrong `cwd`, accidental repo/worktree mutation, merge recovery, confusing test command, or environment workaround, stop and run the concrete audit/review lens(es) selected by Review Lens Selection before continuing",
 		"after a workflow incident, prove code, configuration, generated-artifact, and provenance targets remain immutable, then validate the existing receipt",
 	).Replace(prompt)
@@ -1078,7 +1078,7 @@ Do not pass these rules to child agents as permission to spawn more agents; chil
 
 1. **4-file rule**: if understanding requires reading 4+ files, delegate a narrow exploration/mapping task. If delegation tooling is unavailable, document the blocker and stop the exploration instead of reading everything inline.
 2. **Multi-file write rule**: if implementation will touch 2+ non-trivial files, delegate one writer. If delegation tooling is unavailable, document the blocker and stop the implementation; a fresh review is required after delegated implementation, not a substitute for delegation.
-3. **Lifecycle receipt rule**: before commit, push, PR, or release, run one native ` + "`gentle-ai review validate --gate <gate> --cwd <repo>`" + ` command for the same content-bound receipt; let the facade discover authority and artifacts, follow missing/scope-changed/invalidated/escalated action, and never launch a lens, Judgment Day, or new budget at the gate.
+3. **Lifecycle receipt rule**: before commit, push, PR, or release, run one native ` + "`" + brand.CLIName + " review validate --gate <gate> --cwd <repo>`" + ` command for the same content-bound receipt; let the facade discover authority and artifacts, follow missing/scope-changed/invalidated/escalated action, and never launch a lens, Judgment Day, or new budget at the gate.
 4. **Incident rule**: after a workflow incident, prove code, configuration, generated-artifact, and provenance targets remain immutable, then validate the existing receipt. Any changed target requires explicit scope action, not reopened review.
 5. **Long-session rule**: after roughly 20 tool calls, 5 exploratory file reads, or 2 non-mechanical edits without delegation and growing complexity, pause and delegate the remaining work instead of silently continuing monolithically. If delegation tooling is unavailable, document the blocker and stop the complex work.
 6. **Fresh review rule**: fresh adversarial lenses run only inside one explicit ` + "`review/start(target)`" + `. PR readiness and incidents validate the receipt and never create another budget.

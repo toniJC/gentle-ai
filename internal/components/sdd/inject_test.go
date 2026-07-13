@@ -893,7 +893,7 @@ func TestInjectOpenCodeUpgradesV1DelegationLensTable(t *testing.T) {
 func TestEnsurePreservedOpenCodeDelegationHardGatesMigratesCanonicalReviewCommand(t *testing.T) {
 	legacy := "before commit, push, or PR after code changes, run the concrete review lens(es) selected by Review Lens Selection unless the diff is trivial (tier 1)"
 	got := ensurePreservedOpenCodeDelegationHardGates(legacy)
-	if !strings.Contains(got, "`gentle-ai review validate --gate <gate> --cwd <repo>`") {
+	if !strings.Contains(got, "`bip-ai review validate --gate <gate> --cwd <repo>`") {
 		t.Fatalf("migrated delegation gates missing canonical review command:\n%s", got)
 	}
 	if strings.Contains(got, "native review validate --gate") {

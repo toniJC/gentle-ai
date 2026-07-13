@@ -12,8 +12,8 @@ import (
 
 var boundedReviewRequiredClauses = []string{
 	"Parent orchestrator and native CLI only",
-	"gentle-ai review start",
-	"gentle-ai review finalize --result <file>",
+	"bip-ai review start",
+	"bip-ai review finalize --result <file>",
 	"Native Go assigns missing lens/IDs",
 	"Only `introduced`, `behavior-activated`, or `worsened`",
 	"Route `pre-existing` and `base-only` to follow-ups; `unknown` escalates",
@@ -25,7 +25,7 @@ var boundedReviewRequiredClauses = []string{
 	"rerun the same facade operation",
 	"Repository Git common-dir CAS remains authoritative",
 	"Existing transaction, policy, ledger, receipt, bundle, and gate-context schemas",
-	"gentle-ai review validate --gate <gate>",
+	"bip-ai review validate --gate <gate>",
 	"Model/provider/profile selection remains user-owned",
 }
 
@@ -108,8 +108,8 @@ func TestBoundedReviewContractDoesNotEnforceModelPolicy(t *testing.T) {
 func TestAuthorityFirstTerminalProcedureIsStructuredAndMirrorEligibilityIsClosed(t *testing.T) {
 	rows := parseAuthorityFirstRows(t, authorityFirstTerminalProcedure())
 	wantOperations := []string{
-		"gentle-ai review start", "gentle-ai review finalize",
-		"gentle-ai review validate --gate <gate> --cwd <repo>", "reconcile-terminal-mirrors",
+		"bip-ai review start", "bip-ai review finalize",
+		"bip-ai review validate --gate <gate> --cwd <repo>", "reconcile-terminal-mirrors",
 	}
 	if len(rows) != len(wantOperations) {
 		t.Fatalf("authority-first rows = %d, want %d", len(rows), len(wantOperations))

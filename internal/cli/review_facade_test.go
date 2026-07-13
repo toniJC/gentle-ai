@@ -492,7 +492,7 @@ func TestReviewFacadeCompactRefuterAndHostileGitSelection(t *testing.T) {
 func TestReviewFacadeHelpAndFlatCompatibilityPathsRemainAvailable(t *testing.T) {
 	for _, subcommand := range []string{"start", "finalize", "validate"} {
 		var output bytes.Buffer
-		if err := RunReview([]string{subcommand, "--help"}, &output); err != nil || !strings.Contains(output.String(), "Usage: gentle-ai review "+subcommand) {
+		if err := RunReview([]string{subcommand, "--help"}, &output); err != nil || !strings.Contains(output.String(), "Usage: bip-ai review "+subcommand) {
 			t.Fatalf("facade %s help: %v\n%s", subcommand, err, output.String())
 		}
 	}

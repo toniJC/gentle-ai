@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/reviewtransaction"
 )
 
@@ -32,8 +33,12 @@ type ReviewValidateResult struct {
 func newReviewFlagSet(name string, stdout io.Writer, details string) *flag.FlagSet {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stdout)
+	usageCLI := "gentle-ai"
+	if strings.HasPrefix(name, "review ") {
+		usageCLI = brand.CLIName
+	}
 	flags.Usage = func() {
-		_, _ = fmt.Fprintf(stdout, "Usage: gentle-ai %s [flags]\n\n%s\n\nFlags:\n", name, details)
+		_, _ = fmt.Fprintf(stdout, "Usage: %s %s [flags]\n\n%s\n\nFlags:\n", usageCLI, name, details)
 		flags.VisitAll(func(current *flag.Flag) {
 			_, _ = fmt.Fprintf(stdout, "  --%s <value>\n      %s", current.Name, current.Usage)
 			if current.DefValue != "" {
@@ -92,7 +97,7 @@ type ReviewGateDeniedError struct {
 }
 
 func RunReviewStep(args []string, stdout io.Writer) error {
-	flags := newReviewFlagSet("review-step", stdout, "Read-only legacy v1 compatibility command. Mutation is rejected; use gentle-ai review finalize for compact authority.")
+	flags := newReviewFlagSet("review-step", stdout, "Read-only legacy v1 compatibility command. Mutation is rejected; use "+brand.CLIName+" review finalize for compact authority.")
 	cwd := flags.String("cwd", "", "repository root")
 	lineage := flags.String("lineage", "", "review lineage identifier")
 	operation := flags.String("operation", "", "legacy lifecycle operation rejected as read-only")
@@ -117,7 +122,7 @@ func RunReviewStep(args []string, stdout io.Writer) error {
 	if _, err := store.LoadChain(); err != nil {
 		return fmt.Errorf("load authoritative review transaction: %w", err)
 	}
-	return fmt.Errorf("%w: review-step cannot mutate shipped v1 authority; use gentle-ai review finalize", reviewtransaction.ErrLegacyReadOnly)
+	return fmt.Errorf("%w: review-step cannot mutate shipped v1 authority; use "+brand.CLIName+" review finalize", reviewtransaction.ErrLegacyReadOnly)
 }
 
 func (err ReviewGateDeniedError) Error() string {
@@ -133,7 +138,7 @@ func (values *repeatedString) Set(value string) error {
 }
 
 func RunReviewStart(args []string, stdout io.Writer) error {
-	flags := newReviewFlagSet("review-start", stdout, "Read-only legacy v1 compatibility command. New authority is created with gentle-ai review start.")
+	flags := newReviewFlagSet("review-start", stdout, "Read-only legacy v1 compatibility command. New authority is created with "+brand.CLIName+" review start.")
 	cwd := flags.String("cwd", "", "repository root")
 	_ = flags.String("kind", string(reviewtransaction.TargetCurrentChanges), "legacy target kind")
 	_ = flags.String("base-ref", "", "legacy base revision")
@@ -160,7 +165,7 @@ func RunReviewStart(args []string, stdout io.Writer) error {
 	if strings.TrimSpace(*cwd) == "" || strings.TrimSpace(*lineage) == "" || strings.TrimSpace(*policyFile) == "" {
 		return errors.New("review-start requires --cwd, --lineage, and --policy-file")
 	}
-	return fmt.Errorf("%w: review-start cannot create v1 authority; use gentle-ai review start", reviewtransaction.ErrLegacyReadOnly)
+	return fmt.Errorf("%w: review-start cannot create v1 authority; use "+brand.CLIName+" review start", reviewtransaction.ErrLegacyReadOnly)
 }
 
 func RunReviewResume(args []string, stdout io.Writer) error {
