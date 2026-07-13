@@ -1221,9 +1221,9 @@ func TestEmbeddedAssetCount(t *testing.T) {
 		}
 	}
 
-	// We expect 35 skill directories (10 SDD + judgment-day + 6 foundation + 4 sustainable-review + hermes-ephemeral-delegation + _shared + 6 bip-plan-* phase1-discovery + 6 bip-plan-* phase2-definition).
-	if skillDirs != 35 {
-		t.Fatalf("expected 35 skill directories, got %d", skillDirs)
+	// We expect 37 skill directories (10 SDD + judgment-day + 6 foundation + 4 sustainable-review + hermes-ephemeral-delegation + _shared + 6 bip-plan-* phase1-discovery + 6 bip-plan-* phase2-definition + bip-plan-epics-stories phase3-breakdown + bip-plan-intake bridge).
+	if skillDirs != 37 {
+		t.Fatalf("expected 37 skill directories, got %d", skillDirs)
 	}
 
 	// Verify each skill directory has a SKILL.md.
