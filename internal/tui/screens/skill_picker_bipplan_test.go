@@ -92,7 +92,7 @@ func TestSkillPickerOptionCountMatchesLocalGroups(t *testing.T) {
 // TestRenderSkillPickerShowsBipPlanGroup ensures the third group heading and
 // at least one bip-plan label are rendered.
 func TestRenderSkillPickerShowsBipPlanGroup(t *testing.T) {
-	out := RenderSkillPicker(nil, 0)
+	out := RenderSkillPicker(nil, 0, 0)
 	if !strings.Contains(out, "BIP Blueprint") {
 		t.Fatalf("RenderSkillPicker output missing BIP Blueprint group heading:\n%s", out)
 	}

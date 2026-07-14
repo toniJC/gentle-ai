@@ -1715,6 +1715,8 @@ func TestCommunityToolInstallationPreservesPartialResultOnError(t *testing.T) {
 	}
 
 	m := NewModel(system.DetectionResult{}, "dev")
+	m.Screen = ScreenCommunityToolInstalling
+	m.OperationRunning = true
 	m.Selection.CommunityTools = []model.CommunityToolID{model.CommunityToolCodeGraph}
 	cmd := m.startCommunityToolInstallation()
 	if cmd == nil {
@@ -1756,8 +1758,8 @@ func TestStandaloneOpenCodePluginsContinueRegistersSelectedPlugins(t *testing.T)
 
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	state := updated.(Model)
-	if state.Screen != ScreenOpenCodePluginResult {
-		t.Fatalf("screen = %v, want %v", state.Screen, ScreenOpenCodePluginResult)
+	if state.Screen != ScreenOpenCodePlugins {
+		t.Fatalf("screen = %v, want %v until registration completes", state.Screen, ScreenOpenCodePlugins)
 	}
 	if cmd == nil {
 		t.Fatal("expected registration command")
@@ -2548,6 +2550,29 @@ func TestPresetConfirmEntersFirstPickerInFlow(t *testing.T) {
 				tt.checkInit(t, state)
 			}
 		})
+	}
+}
+
+func TestPresetConfirmCustomEntersDependencyTreeComponentPicker(t *testing.T) {
+	m := NewModel(system.DetectionResult{}, "dev")
+	m.Screen = ScreenPreset
+	m.InstallFlowActive = true
+	m.Cursor = presetCursor(t, model.PresetCustom)
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	state := updated.(Model)
+
+	if state.Screen != ScreenDependencyTree {
+		t.Fatalf("screen = %v, want %v", state.Screen, ScreenDependencyTree)
+	}
+	if state.Cursor != 0 {
+		t.Fatalf("cursor = %d, want 0", state.Cursor)
+	}
+	if state.Selection.Preset != model.PresetCustom {
+		t.Fatalf("preset = %q, want %q", state.Selection.Preset, model.PresetCustom)
+	}
+	if len(state.Selection.Components) != 0 {
+		t.Fatalf("components = %v, want empty custom selection", state.Selection.Components)
 	}
 }
 
@@ -4080,6 +4105,17 @@ func TestCustomPresetSkillPickerBackGoesToStrictTDD(t *testing.T) {
 
 	if state.Screen != ScreenStrictTDD {
 		t.Fatalf("screen = %v, want ScreenStrictTDD after Esc on SkillPicker (custom preset + SDD)", state.Screen)
+	}
+}
+
+func TestSkillPickerToggleUsesCanonicalIndex(t *testing.T) {
+	all := screens.AllSkillsOrdered()
+	for i, skill := range all {
+		m := Model{Screen: ScreenSkillPicker, Cursor: i, SkillPicker: append([]model.SkillID(nil), all...)}
+		m.toggleCurrentSkill()
+		if slices.Contains(m.SkillPicker, skill) {
+			t.Errorf("cursor %d did not toggle canonical skill %q", i, skill)
+		}
 	}
 }
 

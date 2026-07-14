@@ -24,14 +24,24 @@ Only candidate-caused BLOCKER or CRITICAL findings may require correction. Pre-e
 `
 
 type ReviewFacadeStartResult struct {
-	Operation        string                      `json:"operation"`
-	LineageID        string                      `json:"lineage_id"`
-	State            reviewtransaction.State     `json:"state"`
-	RiskLevel        reviewtransaction.RiskLevel `json:"risk_level"`
-	SelectedLenses   []string                    `json:"selected_lenses"`
-	ChangedFiles     int                         `json:"changed_files"`
-	ChangedLines     int                         `json:"changed_lines"`
-	CorrectionBudget int                         `json:"correction_budget"`
+	Operation        string                       `json:"operation"`
+	Action           string                       `json:"action"`
+	LensesRequired   bool                         `json:"lenses_required"`
+	LineageID        string                       `json:"lineage_id"`
+	State            reviewtransaction.State      `json:"state"`
+	RiskLevel        reviewtransaction.RiskLevel  `json:"risk_level"`
+	SelectedLenses   []string                     `json:"selected_lenses"`
+	Projection       reviewtransaction.Projection `json:"projection"`
+	ChangedFiles     int                          `json:"changed_files"`
+	ChangedLines     int                          `json:"changed_lines"`
+	CorrectionBudget int                          `json:"correction_budget"`
+}
+
+func facadeProjection(projection reviewtransaction.Projection) reviewtransaction.Projection {
+	if projection == "" {
+		return reviewtransaction.ProjectionWorkspace
+	}
+	return projection
 }
 
 type ReviewFacadeFinalizeResult struct {
@@ -48,6 +58,14 @@ type ReviewInvalidateResult struct {
 	LineageID     string                  `json:"lineage_id"`
 	State         reviewtransaction.State `json:"state"`
 	StoreRevision string                  `json:"store_revision"`
+}
+
+type ReviewRecoverResult struct {
+	Operation     string                                      `json:"operation"`
+	LineageID     string                                      `json:"lineage_id"`
+	State         reviewtransaction.State                     `json:"state"`
+	StoreRevision string                                      `json:"store_revision"`
+	Recovery      reviewtransaction.CompactRecoveryProvenance `json:"recovery"`
 }
 
 type facadeFinding struct {
@@ -94,7 +112,7 @@ type facadeArtifacts struct {
 
 func RunReview(args []string, stdout io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		_, _ = fmt.Fprintln(stdout, "Usage: "+brand.CLIName+" review <start|finalize|validate|invalidate|bind-sdd> [flags]\n\nOrdinary review facade; repository scope, authority, canonical artifacts, and lifecycle transitions are derived by Go.")
+		_, _ = fmt.Fprintln(stdout, "Usage: "+brand.CLIName+" review <start|finalize|validate|status|invalidate|recover|schema|bind-sdd> [flags]\n\nOrdinary review facade; repository scope, authority, canonical artifacts, and lifecycle transitions are derived by Go.")
 		return nil
 	}
 	switch args[0] {
@@ -104,13 +122,116 @@ func RunReview(args []string, stdout io.Writer) error {
 		return RunReviewFacadeFinalize(args[1:], stdout)
 	case "validate":
 		return RunReviewFacadeValidate(args[1:], stdout)
+	case "status":
+		return RunReviewStatus(args[1:], stdout)
 	case "invalidate":
 		return RunReviewInvalidate(args[1:], stdout)
+	case "recover":
+		return RunReviewRecover(args[1:], stdout)
+	case "schema":
+		return RunReviewSchema(args[1:], stdout)
 	case "bind-sdd":
 		return RunReviewBindSDD(args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown review command %q", args[0])
 	}
+}
+
+func RunReviewStatus(args []string, stdout io.Writer) error {
+	flags := newReviewFlagSet("review status", stdout, "Read every compact-v2 and shipped legacy-v1 authority from the shared Git common directory without mutation.")
+	cwd := flags.String("cwd", ".", "repository path")
+	if err := parseReviewFlags(flags, args); err != nil {
+		return err
+	}
+	if reviewHelpRequested(args) {
+		return nil
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected review status argument %q", flags.Arg(0))
+	}
+	report, err := reviewtransaction.InventoryAuthority(context.Background(), *cwd)
+	if err != nil {
+		return fmt.Errorf("inventory review authority: %w", err)
+	}
+	return encodeReviewJSON(stdout, report)
+}
+
+func RunReviewRecover(args []string, stdout io.Writer) error {
+	flags := newReviewFlagSet("review recover", stdout, "Create an auditable successor authority without changing its predecessor.")
+	cwd := flags.String("cwd", ".", "repository path")
+	predecessor := flags.String("predecessor-lineage", "", "explicit predecessor lineage")
+	expected := flags.String("expected-predecessor-revision", "", "exact predecessor revision")
+	successor := flags.String("successor-lineage", "", "distinct successor lineage")
+	disposition := flags.String("disposition", "", "scope_changed, invalidated, or escalated")
+	reason := flags.String("reason", "", "recovery reason")
+	actor := flags.String("actor", "", "recovery actor")
+	authorization := flags.String("maintainer-authorization", "", "explicit authorization required for escalated recovery")
+	policySource := flags.String("policy", "", "optional review policy file")
+	focus := flags.String("focus", "reliability", "dominant standard-risk focus")
+	if err := parseReviewFlags(flags, args); err != nil {
+		return err
+	}
+	if reviewHelpRequested(args) {
+		return nil
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected review recover argument %q", flags.Arg(0))
+	}
+	if strings.TrimSpace(*predecessor) == "" || strings.TrimSpace(*expected) == "" || strings.TrimSpace(*successor) == "" || strings.TrimSpace(*reason) == "" || strings.TrimSpace(*actor) == "" || strings.TrimSpace(*disposition) == "" {
+		return errors.New("review recover requires --predecessor-lineage, --expected-predecessor-revision, --successor-lineage, --disposition, --reason, and --actor")
+	}
+	builder := reviewtransaction.SnapshotBuilder{Repo: *cwd}
+	root, err := builder.ResolveRepositoryRoot(context.Background())
+	if err != nil {
+		return fmt.Errorf("resolve review repository root: %w", err)
+	}
+	predecessorStore, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), root, *predecessor)
+	if err != nil {
+		return err
+	}
+	predecessorRecord, err := predecessorStore.Load()
+	if err != nil {
+		return fmt.Errorf("load recovery predecessor: %w", err)
+	}
+	projection := predecessorRecord.State.InitialSnapshot.Projection
+	intended := []string{}
+	if projection != reviewtransaction.ProjectionStaged {
+		intended, err = builder.DiscoverIntendedUntracked(context.Background())
+		if err != nil {
+			return err
+		}
+	}
+	snapshot, err := (reviewtransaction.SnapshotBuilder{Repo: root}).Build(context.Background(), reviewtransaction.Target{Kind: reviewtransaction.TargetCurrentChanges, Projection: projection, IntendedUntracked: intended})
+	if err != nil {
+		return err
+	}
+	risk, changedLines, err := (reviewtransaction.SnapshotBuilder{Repo: root}).ClassifySnapshotRisk(context.Background(), snapshot)
+	if err != nil {
+		return err
+	}
+	lenses, err := facadeSelectedLenses(risk, *focus)
+	if err != nil {
+		return err
+	}
+	policy, err := facadePolicyBytes(*policySource)
+	if err != nil {
+		return err
+	}
+	state, err := reviewtransaction.NewCompactState(reviewtransaction.Start{
+		LineageID: *successor, Mode: reviewtransaction.ModeOrdinaryBounded, Generation: predecessorRecord.State.Generation + 1,
+		Snapshot: snapshot, PolicyHash: facadePayloadHash(policy), RiskLevel: risk, SelectedLenses: lenses, OriginalChangedLines: &changedLines,
+	})
+	if err != nil {
+		return err
+	}
+	record, err := reviewtransaction.RecoverCompactAuthority(context.Background(), root, reviewtransaction.CompactRecoveryRequest{
+		PredecessorLineageID: *predecessor, ExpectedPredecessorRevision: *expected, Successor: state,
+		Disposition: reviewtransaction.RecoveryDisposition(*disposition), Reason: *reason, Actor: *actor, MaintainerAuthorization: *authorization,
+	})
+	if err != nil {
+		return err
+	}
+	return encodeReviewJSON(stdout, ReviewRecoverResult{Operation: "review/recover", LineageID: record.State.LineageID, State: record.State.State, StoreRevision: record.Revision, Recovery: *record.State.Recovery})
 }
 
 func RunReviewBindSDD(args []string, stdout io.Writer) error {
@@ -212,7 +333,9 @@ func RunReviewFacadeStart(args []string, stdout io.Writer) error {
 	lineage := flags.String("lineage", "", "optional explicit review lineage identifier")
 	policySource := flags.String("policy", "", "optional review policy file; the native bounded policy is used by default")
 	focus := flags.String("focus", "reliability", "dominant standard-risk focus: risk, resilience, readability, or reliability")
-	baseRef := flags.String("base-ref", "", "optional base revision for reviewing committed HEAD changes")
+	baseRef := flags.String("base-ref", "", "optional base revision for immutable base-to-HEAD review")
+	projection := flags.String("projection", string(reviewtransaction.ProjectionWorkspace), "candidate projection: workspace or staged; staged base-diff records post-commit delivery provenance")
+	committedOnly := flags.Bool("committed-only", false, "acknowledge that --base-ref excludes dirty tracked changes")
 	tracePath := flags.String("trace", "", "optional diagnostic operation metadata trace path")
 	if err := parseReviewFlags(flags, args); err != nil {
 		return err
@@ -228,11 +351,27 @@ func RunReviewFacadeStart(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolve review repository root: %w", err)
 	}
-	intended, err := builder.DiscoverIntendedUntracked(context.Background())
-	if err != nil {
-		return fmt.Errorf("discover intended untracked files: %w", err)
+	selectedProjection := reviewtransaction.Projection(strings.TrimSpace(*projection))
+	if selectedProjection != reviewtransaction.ProjectionWorkspace && selectedProjection != reviewtransaction.ProjectionStaged {
+		return fmt.Errorf("unsupported review projection %q", *projection)
 	}
-	target := reviewtransaction.Target{Kind: reviewtransaction.TargetCurrentChanges, IntendedUntracked: intended}
+	if strings.TrimSpace(*baseRef) != "" {
+		dirtyTracked, dirtyErr := (reviewtransaction.SnapshotBuilder{Repo: root}).HasDirtyTrackedChanges(context.Background())
+		if dirtyErr != nil {
+			return fmt.Errorf("detect dirty tracked changes for committed review: %w", dirtyErr)
+		}
+		if dirtyTracked && !*committedOnly {
+			return errors.New("review start with --base-ref omits dirty tracked changes; rerun with --committed-only to acknowledge committed-only review scope")
+		}
+	}
+	intended := []string{}
+	if selectedProjection != reviewtransaction.ProjectionStaged {
+		intended, err = builder.DiscoverIntendedUntracked(context.Background())
+		if err != nil {
+			return fmt.Errorf("discover intended untracked files: %w", err)
+		}
+	}
+	target := reviewtransaction.Target{Kind: reviewtransaction.TargetCurrentChanges, Projection: selectedProjection, IntendedUntracked: intended}
 	if strings.TrimSpace(*baseRef) != "" {
 		target.Kind = reviewtransaction.TargetBaseDiff
 		target.BaseRef = strings.TrimSpace(*baseRef)
@@ -252,11 +391,6 @@ func RunReviewFacadeStart(args []string, stdout io.Writer) error {
 	if strings.TrimSpace(*lineage) == "" {
 		*lineage = "review-" + strings.TrimPrefix(snapshot.Identity, "sha256:")[:16]
 	}
-	store, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), root, *lineage)
-	if err != nil {
-		return fmt.Errorf("derive facade review store: %w", err)
-	}
-	store.TracePath = strings.TrimSpace(*tracePath)
 	legacy, err := reviewtransaction.AuthoritativeStore(context.Background(), root, *lineage)
 	if err == nil {
 		if _, loadErr := legacy.LoadChain(); loadErr == nil {
@@ -275,13 +409,19 @@ func RunReviewFacadeStart(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("create compact facade review: %w", err)
 	}
-	if _, err := store.Replace("", "review/start", state); err != nil {
-		return fmt.Errorf("persist compact facade review: %w", err)
+	started, err := reviewtransaction.StartCompactAuthority(context.Background(), root, reviewtransaction.CompactStartRequest{
+		State: state, TracePath: strings.TrimSpace(*tracePath),
+	})
+	if err != nil {
+		return fmt.Errorf("start compact facade review: %w", err)
 	}
+	authority := started.Record.State
 	return encodeReviewJSON(stdout, ReviewFacadeStartResult{
-		Operation: "review/start", LineageID: state.LineageID, State: state.State,
-		RiskLevel: state.RiskLevel, SelectedLenses: state.SelectedLenses,
-		ChangedFiles: len(state.InitialSnapshot.Paths), ChangedLines: changedLines, CorrectionBudget: state.CorrectionBudget,
+		Operation: "review/start", Action: string(started.Action), LensesRequired: started.LensesRequired,
+		LineageID: authority.LineageID, State: authority.State, RiskLevel: authority.RiskLevel,
+		SelectedLenses: authority.SelectedLenses, Projection: facadeProjection(authority.InitialSnapshot.Projection),
+		ChangedFiles: len(authority.InitialSnapshot.Paths),
+		ChangedLines: authority.OriginalChangedLines, CorrectionBudget: authority.CorrectionBudget,
 	})
 }
 
@@ -379,8 +519,9 @@ func RunReviewFacadeFinalize(args []string, stdout io.Writer) error {
 			return encodeCompactFacadeFinalize(stdout, state, record.Revision, store, "apply the bounded correction, then rerun with --validation and --evidence")
 		}
 		fixSnapshot, err := (reviewtransaction.SnapshotBuilder{Repo: root}).Build(context.Background(), reviewtransaction.Target{
-			Kind: reviewtransaction.TargetFixDiff, BaseRef: state.CurrentSnapshot.CandidateTree,
-			IntendedUntracked: state.InitialSnapshot.IntendedUntracked, LedgerIDs: state.FixFindingIDs,
+			Kind: reviewtransaction.TargetFixDiff, Projection: state.InitialSnapshot.Projection,
+			BaseRef: state.CurrentSnapshot.CandidateTree, IntendedUntracked: state.InitialSnapshot.IntendedUntracked,
+			LedgerIDs: state.FixFindingIDs,
 		})
 		if err != nil {
 			return fmt.Errorf("derive facade correction snapshot: %w", err)
@@ -641,7 +782,7 @@ func discoverCompactFacadeReview(ctx context.Context, repo, lineage string, term
 		}
 		return store, record, nil
 	}
-	stores, err := reviewtransaction.DiscoverCompactStores(ctx, repo)
+	stores, err := reviewtransaction.CompactAuthorityLeaves(ctx, repo)
 	if err != nil {
 		return reviewtransaction.CompactStore{}, reviewtransaction.CompactRecord{}, err
 	}
@@ -681,7 +822,8 @@ func discoverCompactFacadeReview(ctx context.Context, repo, lineage string, term
 		matching := candidates[:0]
 		for _, candidate := range candidates {
 			snapshot, buildErr := (reviewtransaction.SnapshotBuilder{Repo: repo}).Build(ctx, reviewtransaction.Target{
-				Kind: reviewtransaction.TargetCurrentChanges, IntendedUntracked: candidate.record.State.InitialSnapshot.IntendedUntracked,
+				Kind: reviewtransaction.TargetCurrentChanges, Projection: candidate.record.State.InitialSnapshot.Projection,
+				IntendedUntracked: candidate.record.State.InitialSnapshot.IntendedUntracked,
 			})
 			if buildErr == nil && snapshot.CandidateTree == candidate.record.State.CurrentSnapshot.CandidateTree {
 				matching = append(matching, candidate)
@@ -766,7 +908,8 @@ func discoverFacadeReview(ctx context.Context, repo, lineage string, terminal bo
 		for _, candidate := range candidates {
 			tx := candidate.chain.Records[len(candidate.chain.Records)-1].Transaction
 			snapshot, err := (reviewtransaction.SnapshotBuilder{Repo: repo}).Build(ctx, reviewtransaction.Target{
-				Kind: reviewtransaction.TargetCurrentChanges, IntendedUntracked: tx.Snapshot.IntendedUntracked,
+				Kind: reviewtransaction.TargetCurrentChanges, Projection: tx.Snapshot.Projection,
+				IntendedUntracked: tx.Snapshot.IntendedUntracked,
 			})
 			if err == nil && snapshot.CandidateTree == tx.FinalCandidateTree {
 				matching = append(matching, candidate)

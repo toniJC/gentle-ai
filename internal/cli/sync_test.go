@@ -2381,6 +2381,13 @@ func TestRunSyncWithSelection_IsIdempotent(t *testing.T) {
 		Components: []model.ComponentID{model.ComponentSDD, model.ComponentEngram, model.ComponentContext7, model.ComponentGGA, model.ComponentSkills},
 		SDDMode:    model.SDDModeSingle,
 	}
+	settingsPath := filepath.Join(home, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"default_agent":"user-agent","keep":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Run 1: files written.
 	result1, err := RunSyncWithSelection(home, sel)
@@ -2389,6 +2396,10 @@ func TestRunSyncWithSelection_IsIdempotent(t *testing.T) {
 	}
 	if result1.FilesChanged == 0 {
 		t.Fatalf("run 1: FilesChanged = 0, expected > 0")
+	}
+	firstSettings, _ := os.ReadFile(settingsPath)
+	if !bytes.Contains(firstSettings, []byte(`"default_agent": "gentle-orchestrator"`)) {
+		t.Fatalf("TUI sync did not overwrite default_agent: %s", firstSettings)
 	}
 
 	// Run 2: nothing changed.
@@ -2401,6 +2412,10 @@ func TestRunSyncWithSelection_IsIdempotent(t *testing.T) {
 	}
 	if !result2.NoOp {
 		t.Errorf("run 2: NoOp = false, want true (all assets already current)")
+	}
+	secondSettings, _ := os.ReadFile(settingsPath)
+	if !bytes.Equal(firstSettings, secondSettings) {
+		t.Fatal("TUI sync was not byte-idempotent")
 	}
 }
 
@@ -2672,6 +2687,31 @@ func TestBuildSyncSelectionStrictTDD(t *testing.T) {
 	selDisabled := BuildSyncSelection(flagsDisabled, nil)
 	if selDisabled.StrictTDD {
 		t.Errorf("Selection.StrictTDD = true, want false")
+	}
+}
+
+func TestRunSyncRestoresConfiguredSelectionAndExplicitOverrides(t *testing.T) {
+	home := t.TempDir()
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{"cursor"}, SelectionConfigured: true, Components: []model.ComponentID{model.ComponentEngram}, Skills: []model.SkillID{model.SkillCommentWriter}, Preset: model.PresetCustom}); err != nil {
+		t.Fatal(err)
+	}
+	original := osUserHomeDir
+	osUserHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { osUserHomeDir = original })
+	plain, err := RunSync([]string{"--dry-run"})
+	if err != nil || !reflect.DeepEqual(plain.Selection.Components, []model.ComponentID{model.ComponentEngram}) || !reflect.DeepEqual(plain.Selection.Skills, []model.SkillID{model.SkillCommentWriter}) || plain.Selection.Preset != model.PresetCustom {
+		t.Fatalf("plain sync selection = %#v, err = %v", plain.Selection, err)
+	}
+	overridden, err := RunSync([]string{"--dry-run", "--skill", "sdd-init", "--sdd-mode", "multi", "--strict-tdd"})
+	if err != nil || !reflect.DeepEqual(overridden.Selection.Skills, []model.SkillID{model.SkillSDDInit}) || !overridden.Selection.HasComponent(model.ComponentSkills) || overridden.Selection.SDDMode != model.SDDModeMulti || !overridden.Selection.StrictTDD {
+		t.Fatalf("overridden sync selection = %#v, err = %v", overridden.Selection, err)
+	}
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{"cursor"}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := RunSync([]string{"--dry-run"})
+	if err != nil || result.Selection.Preset != model.PresetFullGentleman || !result.Selection.HasComponent(model.ComponentSkills) {
+		t.Fatalf("legacy sync selection = %#v, err = %v", result.Selection, err)
 	}
 }
 
@@ -2995,6 +3035,10 @@ func TestRunSyncDoesNotOverridePersistedAssignmentsOnSecondSync(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".config", "opencode"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
+	settingsPath := filepath.Join(home, ".config", "opencode", "opencode.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"default_agent":"user-agent","keep":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	err := state.Write(home, state.InstallState{
 		InstalledAgents: []string{"opencode"},
 		ClaudeModelAssignments: map[string]string{
@@ -3013,6 +3057,10 @@ func TestRunSyncDoesNotOverridePersistedAssignmentsOnSecondSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunSync(1) error = %v", err)
 	}
+	firstSettings, _ := os.ReadFile(settingsPath)
+	if !bytes.Contains(firstSettings, []byte(`"default_agent": "gentle-orchestrator"`)) {
+		t.Fatalf("CLI sync did not overwrite default_agent: %s", firstSettings)
+	}
 
 	// Second sync — should still have the assignments.
 	result, err := RunSync([]string{"--agents", "opencode", "--sdd-mode", "single"})
@@ -3026,6 +3074,10 @@ func TestRunSyncDoesNotOverridePersistedAssignmentsOnSecondSync(t *testing.T) {
 	ma := result.Selection.ModelAssignments["sdd-init"]
 	if ma.ProviderID != "anthropic" || ma.ModelID != "claude-sonnet-4" {
 		t.Errorf("After second sync: ModelAssignments[sdd-init] = %+v, want anthropic/claude-sonnet-4", ma)
+	}
+	secondSettings, _ := os.ReadFile(settingsPath)
+	if !bytes.Equal(firstSettings, secondSettings) {
+		t.Fatal("CLI sync was not byte-idempotent")
 	}
 }
 

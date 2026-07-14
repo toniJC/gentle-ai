@@ -108,7 +108,7 @@ One method over many agents, with no single-vendor lock-in.
 | **Qwen Code**       |     Full (native sub-agents)     | Slash commands, `~/.qwen/commands/`, `auto_edit` mode           |
 | **OpenClaw**        |            Solo-agent            | Workspace-first `AGENTS.md` / `SOUL.md` with global MCP config  |
 | **Trae**            |            Solo-agent            | Desktop app by ByteDance; `~/.trae/skills/` + OS-specific rules |
-| **Pi**              | Full (package-managed subagents) | `gentle-pi` harness with persona/model commands + Engram memory |
+| **Pi**              | Full (package-managed subagents) | First-class `gentle-pi` harness with Pi-native persona/models, SDD, and Engram memory |
 | **Hermes**          |         Detect-only              | YAML MCP config, SOUL.md persona; install manually first        |
 
 ---
@@ -139,7 +139,8 @@ These are **not required** for basic usage. The SDD orchestrator runs `/sdd-init
 
 Run `bip-ai doctor` at any time for a read-only health check of your ecosystem (tool binaries, `state.json`, Engram reachability, disk space).
 
----
+<details>
+<summary><strong>Alternative install and scope options</strong></summary>
 
 ## Install
 
@@ -157,9 +158,39 @@ To install the BIP Blueprint planning layer for a specific agent:
 bip-ai install --components bip-plan --agents claude-code --scope global
 ```
 
+</details>
+
 ---
 
-## Backups
+## Core Workflow
+
+1. **Install and configure.** Run the installer, select the agents and components you want, then open your agent in a project.
+2. **Plan when it helps.** SDD is optional for substantial work. Its artifacts can live in **Engram** for cross-session memory, **OpenSpec** for versioned files, or **hybrid** for both.
+3. **Build with discipline.** `/sdd-init` detects project testing capabilities; when Strict TDD is active, SDD apply works test-first. SDD verify audits RED/GREEN evidence and runs verification. Agents that support delegation use focused subagents instead of one growing conversation.
+4. **Review one candidate.** After implementation, bounded native review freezes the candidate and issues one content-bound receipt. Commit, push, and PR validate that same receipt. Releases validate native authority and its receipt, unless the protected-main fast path has the exact tag/current `origin/main` SHA, exact-SHA successful CI, a remote-head recheck, and no fresh risk.
+
+> **Trust what the system can derive, not agent narration.** [Chapter 21 — Verifiable Trust](https://the-amazing-gentleman-programming-book.vercel.app/en/book/Chapter21_Verifiable-Trust) explains the mental model: agents assess the candidate; native authority and delivery gates independently derive what may be trusted.
+
+5. **Upgrade, then sync.** Refresh the binary and the managed agent assets together:
+
+   ```bash
+   gentle-ai upgrade
+   gentle-ai sync
+   ```
+
+### Review a focused staged candidate
+
+For a monorepo or shared worktree, explicitly review exactly what is in the Git index:
+
+```bash
+git add apps/my-service
+git diff --cached
+gentle-ai review start --projection staged
+```
+
+The staged projection freezes the **complete existing index**, including all previously staged paths. It starts review but does not itself issue an approved receipt; unstaged and untracked worktree content is excluded. The default `workspace` projection remains the complete workspace review, and an existing authority is never auto-converted between projections. See the [review authority threat model](docs/review-authority-threat-model.md) for delivery and base-ref details.
+
+### Backups
 
 Every install, sync, and upgrade automatically snapshots your config files. Backups are **compressed** (tar.gz), **deduplicated** (identical configs are not re-backed up), and **auto-pruned** (keeps the 5 most recent). Pin important backups via the TUI (`p` key) to protect them from pruning.
 

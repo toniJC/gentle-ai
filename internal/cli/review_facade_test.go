@@ -18,6 +18,131 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/sddstatus"
 )
 
+func TestReviewFacadeStartStagedProjectionFreezesOnlyIndex(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "--", "tracked.txt")
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("unstaged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "untracked.txt"), []byte("untracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexTree := strings.TrimSpace(runReviewCLIGit(t, repo, "write-tree"))
+
+	var output bytes.Buffer
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "staged"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var started ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	if started.Projection != reviewtransaction.ProjectionStaged {
+		t.Fatalf("start projection = %q", started.Projection)
+	}
+	store, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.State.InitialSnapshot.Projection != reviewtransaction.ProjectionStaged || record.State.InitialSnapshot.CandidateTree != indexTree {
+		t.Fatalf("staged authority = %#v, want index tree %s", record.State.InitialSnapshot, indexTree)
+	}
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "future"}, io.Discard); err == nil || !strings.Contains(err.Error(), "unsupported review projection") {
+		t.Fatalf("invalid projection error = %v", err)
+	}
+	runReviewCLIGit(t, repo, "commit", "-qm", "staged candidate")
+	output.Reset()
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "staged", "--base-ref", base, "--committed-only"}, &output); err != nil {
+		t.Fatalf("staged base-diff continuation error = %v", err)
+	}
+	var continued ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &continued); err != nil {
+		t.Fatal(err)
+	}
+	if continued.Action != "resumed" || continued.LineageID != started.LineageID || continued.Projection != reviewtransaction.ProjectionStaged {
+		t.Fatalf("staged base-diff continuation = %#v", continued)
+	}
+}
+
+func TestReviewFacadeStartReusesStagedAuthorityForCommittedBaseDiff(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("staged candidate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "--", "tracked.txt")
+	var output bytes.Buffer
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "staged"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var staged ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &staged); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "commit", "-qm", "staged candidate")
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("unstaged divergence\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	output.Reset()
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "staged", "--base-ref", base, "--committed-only", "--lineage", "staged-base-request"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var resumed ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &resumed); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Action != "resumed" || resumed.LineageID != staged.LineageID || resumed.Projection != reviewtransaction.ProjectionStaged {
+		t.Fatalf("staged committed base-diff reuse = %#v", resumed)
+	}
+}
+
+func TestReviewFacadeStagedReceiptAllowsDeliveredTreePrePushAndPrePR(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	branch := strings.TrimSpace(runReviewCLIGit(t, repo, "symbolic-ref", "--short", "HEAD"))
+	configureCLIReviewPublicationRemote(t, repo, branch)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("staged candidate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "--", "tracked.txt")
+	var output bytes.Buffer
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "staged"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var started ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	resultPath := filepath.Join(t.TempDir(), "review.json")
+	evidencePath := filepath.Join(t.TempDir(), "evidence.txt")
+	writeReviewCLIJSON(t, resultPath, facadeReviewerResult{Findings: []facadeFinding{}, Evidence: []string{"reviewed staged candidate"}})
+	if err := os.WriteFile(evidencePath, []byte("tests pass\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", started.LineageID, "--result", resultPath, "--evidence", evidencePath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "commit", "-qm", "staged candidate")
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("unstaged workspace divergence\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, gate := range []reviewtransaction.GateKind{reviewtransaction.GatePrePush, reviewtransaction.GatePrePR} {
+		output.Reset()
+		if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--lineage", started.LineageID, "--gate", string(gate), "--base-ref", "origin/" + branch}, &output); err != nil {
+			t.Fatalf("%s delivered-tree validation: %v\n%s", gate, err, output.String())
+		}
+		assertReviewGateResult(t, output.Bytes(), reviewtransaction.GateAllow)
+	}
+}
+
 func TestReviewFacadeCleanFlowReplacesOneCompactStateAndUsesOnlyReceipt(t *testing.T) {
 	repo := initReviewCLIRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("candidate behavior\n"), 0o644); err != nil {
@@ -73,6 +198,7 @@ func TestReviewFacadeCleanFlowReplacesOneCompactStateAndUsesOnlyReceipt(t *testi
 	if err := RunReviewFacadeFinalize([]string{"--cwd", repo}, io.Discard); err != nil {
 		t.Fatalf("terminal restart: %v", err)
 	}
+	runReviewCLIGit(t, repo, "add", "tracked.txt")
 
 	for _, gate := range []reviewtransaction.GateKind{reviewtransaction.GatePostApply, reviewtransaction.GatePreCommit} {
 		output.Reset()
@@ -112,6 +238,7 @@ func TestReviewFacadeCleanFlowReplacesOneCompactStateAndUsesOnlyReceipt(t *testi
 	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("changed after review\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	runReviewCLIGit(t, repo, "add", "tracked.txt")
 	output.Reset()
 	if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--gate", string(reviewtransaction.GatePreCommit)}, &output); err == nil {
 		t.Fatal("changed compact scope authorized delivery")
@@ -182,7 +309,7 @@ func TestReviewFacadeStartSupportsCommittedBaseDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	output.Reset()
-	if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--lineage", result.LineageID, "--gate", string(reviewtransaction.GatePrePR), "--base-ref", base}, &output); err != nil {
+	if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--lineage", result.LineageID, "--gate", string(reviewtransaction.GatePrePR), "--base-ref", "origin/" + branch}, &output); err != nil {
 		t.Fatalf("pre-pr base diff gate: %v\n%s", err, output.String())
 	}
 	output.Reset()
@@ -195,6 +322,107 @@ func TestReviewFacadeStartSupportsCommittedBaseDiff(t *testing.T) {
 	}
 	if denied.Allowed || denied.Context.LineageID != result.LineageID || denied.Context.PrePRBoundary == nil || denied.Context.PrePRBoundary.Selector != "missing-reviewed-base" || denied.Context.Denial == nil || denied.Context.Denial.Code != "unavailable" {
 		t.Fatalf("facade unavailable base denial = %#v", denied)
+	}
+}
+
+func TestReviewFacadeStartRequiresCommittedOnlyAndReusesEquivalentAuthority(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("committed candidate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "tracked.txt")
+	runReviewCLIGit(t, repo, "commit", "-qm", "candidate")
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("dirty change outside committed target\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--base-ref", base}, io.Discard); err == nil || !strings.Contains(err.Error(), "--committed-only") {
+		t.Fatalf("dirty base-ref start error = %v, want committed-only acknowledgement", err)
+	}
+	if stores, err := reviewtransaction.CompactAuthorityLeaves(context.Background(), repo); err != nil || len(stores) != 0 {
+		t.Fatalf("rejected start persisted authority = %v, %v", stores, err)
+	}
+
+	start := func(args ...string) ReviewFacadeStartResult {
+		t.Helper()
+		var output bytes.Buffer
+		if err := RunReviewFacadeStart(append([]string{"--cwd", repo, "--base-ref", base, "--committed-only"}, args...), &output); err != nil {
+			t.Fatal(err)
+		}
+		var result ReviewFacadeStartResult
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	created := start()
+	if created.Action != "created" || !created.LensesRequired {
+		t.Fatalf("created start = %#v", created)
+	}
+	store, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, created.LineageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resumed := start("--lineage", "requested-different-lineage")
+	if resumed.Action != "resumed" || !resumed.LensesRequired || resumed.LineageID != created.LineageID {
+		t.Fatalf("equivalent start did not resume canonical authority: %#v", resumed)
+	}
+	after, err := store.Load()
+	if err != nil || after.Revision != before.Revision || after.State.CorrectionBudget != before.State.CorrectionBudget {
+		t.Fatalf("resume changed compact authority = %#v, %v", after, err)
+	}
+
+	policy := filepath.Join(t.TempDir(), "different-policy.md")
+	if err := os.WriteFile(policy, []byte("different policy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var blockedOutput bytes.Buffer
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--base-ref", base, "--committed-only", "--policy", policy}, &blockedOutput); err != nil {
+		t.Fatal(err)
+	}
+	var blocked ReviewFacadeStartResult
+	if err := json.Unmarshal(blockedOutput.Bytes(), &blocked); err != nil {
+		t.Fatal(err)
+	}
+	if blocked.Action != "blocked-scope-action" || blocked.LensesRequired {
+		t.Fatalf("changed policy start = %#v", blocked)
+	}
+	if unchanged, err := store.Load(); err != nil || unchanged.Revision != before.Revision {
+		t.Fatalf("blocked start changed authority = %#v, %v", unchanged, err)
+	}
+
+	resultPath := filepath.Join(t.TempDir(), "review.json")
+	evidencePath := filepath.Join(t.TempDir(), "evidence.txt")
+	writeReviewCLIJSON(t, resultPath, facadeReviewerResult{Findings: []facadeFinding{}, Evidence: []string{"committed target reviewed"}})
+	if err := os.WriteFile(evidencePath, []byte("focused tests pass\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", created.LineageID, "--result", resultPath, "--evidence", evidencePath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	reused := start()
+	if reused.Action != "reuse-receipt" || reused.LensesRequired || reused.LineageID != created.LineageID {
+		t.Fatalf("approved equivalent start = %#v", reused)
+	}
+	if err := os.WriteFile(store.ReceiptPath(), []byte("malformed receipt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var malformedOutput bytes.Buffer
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--base-ref", base, "--committed-only"}, &malformedOutput); err != nil {
+		t.Fatal(err)
+	}
+	var malformed ReviewFacadeStartResult
+	if err := json.Unmarshal(malformedOutput.Bytes(), &malformed); err != nil {
+		t.Fatal(err)
+	}
+	if malformed.Action != "blocked-scope-action" || malformed.LensesRequired {
+		t.Fatalf("malformed receipt start = %#v", malformed)
 	}
 }
 
@@ -322,6 +550,7 @@ func TestReadFacadeReviewerResultsRejectsNonNativeFields(t *testing.T) {
 
 func TestReviewFacadeCorrectionFlowResumesFromEachCompactIntermediateState(t *testing.T) {
 	repo := initReviewCLIRepo(t)
+	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
 	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\none\ntwo\nthree\nfour\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -368,6 +597,10 @@ func TestReviewFacadeCorrectionFlowResumesFromEachCompactIntermediateState(t *te
 	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\none\ntwo\nthree\nfixed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	resumed := startFacadeReview(t, repo)
+	if resumed.Action != "resumed" || resumed.LensesRequired || resumed.LineageID != started.LineageID || resumed.State != reviewtransaction.StateCorrectionRequired {
+		t.Fatalf("corrected in-scope start did not resume correction authority: %#v", resumed)
+	}
 	validationPath := filepath.Join(t.TempDir(), "validation.json")
 	writeReviewCLIJSON(t, validationPath, facadeValidationResult{
 		OriginalCriteria:     facadeValidationCheck{Passed: true, Evidence: []string{"original acceptance test passed"}},
@@ -402,13 +635,30 @@ func TestReviewFacadeCorrectionFlowResumesFromEachCompactIntermediateState(t *te
 		t.Fatalf("corrected approved result = %#v", got)
 	}
 	assertCompactLineageFiles(t, store, []string{"review-receipt.json", "review-state.json"})
+	reused := startFacadeReview(t, repo)
+	if reused.Action != "reuse-receipt" || reused.LensesRequired || reused.LineageID != started.LineageID || reused.State != reviewtransaction.StateApproved {
+		t.Fatalf("corrected approved target did not reuse receipt: %#v", reused)
+	}
+	runReviewCLIGit(t, repo, "add", "tracked.txt")
 	output.Reset()
 	if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--gate", string(reviewtransaction.GatePreCommit)}, &output); err != nil {
 		t.Fatalf("corrected compact gate: %v\n%s", err, output.String())
 	}
+	runReviewCLIGit(t, repo, "commit", "-qm", "corrected delivery")
+	output.Reset()
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--base-ref", base}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var committedReuse ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &committedReuse); err != nil {
+		t.Fatal(err)
+	}
+	if committedReuse.Action != "reuse-receipt" || committedReuse.LensesRequired || committedReuse.LineageID != started.LineageID || committedReuse.State != reviewtransaction.StateApproved {
+		t.Fatalf("equivalent committed corrected target did not reuse receipt: %#v", committedReuse)
+	}
 }
 
-func TestReviewFacadePersistsOverBudgetForecastAndRejectsOverBudgetActual(t *testing.T) {
+func TestReviewFacadePersistsOverBudgetForecastAndActual(t *testing.T) {
 	newCandidate := func(t *testing.T) (string, ReviewFacadeStartResult, string) {
 		t.Helper()
 		repo := initReviewCLIRepo(t)
@@ -451,14 +701,24 @@ func TestReviewFacadePersistsOverBudgetForecastAndRejectsOverBudgetActual(t *tes
 			CorrectionRegression: facadeValidationCheck{Passed: true, Evidence: []string{"regression passes"}},
 			FollowUps:            []reviewtransaction.FollowUp{},
 		})
-		err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--validation", validationPath}, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "exceeding the frozen budget") {
-			t.Fatalf("over-budget actual error = %v", err)
+		if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--validation", validationPath}, io.Discard); err != nil {
+			t.Fatal(err)
 		}
 		store, _ := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
 		record, loadErr := store.Load()
-		if loadErr != nil || record.State.State != reviewtransaction.StateCorrectionRequired || record.State.ActualCorrectionLines != nil || !reflect.DeepEqual(record.State.CurrentSnapshot, record.State.InitialSnapshot) {
-			t.Fatalf("over-budget actual changed authority = %#v, %v", record.State, loadErr)
+		if loadErr != nil || record.State.State != reviewtransaction.StateEscalated || record.State.CumulativeCorrectionLines <= record.State.CorrectionBudget || len(record.State.CorrectionAttempts) != 1 {
+			t.Fatalf("over-budget actual authority = %#v, %v", record.State, loadErr)
+		}
+		before := record.Revision
+		if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\none\ntwo\nthree\nfixed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--correction-lines", "1"}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := store.Load()
+		if after.Revision != before || after.State.State != reviewtransaction.StateEscalated {
+			t.Fatalf("overflow authority resumed = %#v", after)
 		}
 	})
 }
@@ -489,12 +749,59 @@ func TestReviewFacadeCompactRefuterAndHostileGitSelection(t *testing.T) {
 	}
 }
 
+func TestReviewStatusReportsActiveAuthorityWithoutChangingAuthorityFiles(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("candidate behavior\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	started := startFacadeReview(t, repo)
+	store, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(store.StatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	if err := RunReview([]string{"status", "--cwd", repo}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Schema   string `json:"schema"`
+		Complete bool   `json:"complete"`
+		Entries  []struct {
+			LineageID string `json:"lineage_id"`
+			Status    string `json:"status"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Schema != reviewtransaction.ReviewAuthorityStatusSchema || !report.Complete || len(report.Entries) != 1 ||
+		report.Entries[0].LineageID != started.LineageID || report.Entries[0].Status != "active" {
+		t.Fatalf("status report = %s", output.String())
+	}
+	after, err := os.ReadFile(store.StatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("review status mutated compact authority")
+	}
+}
+
 func TestReviewFacadeHelpAndFlatCompatibilityPathsRemainAvailable(t *testing.T) {
-	for _, subcommand := range []string{"start", "finalize", "validate"} {
+	for _, subcommand := range []string{"start", "finalize", "validate", "status", "recover"} {
 		var output bytes.Buffer
 		if err := RunReview([]string{subcommand, "--help"}, &output); err != nil || !strings.Contains(output.String(), "Usage: bip-ai review "+subcommand) {
 			t.Fatalf("facade %s help: %v\n%s", subcommand, err, output.String())
 		}
+	}
+	var validateHelp bytes.Buffer
+	if err := RunReview([]string{"validate", "--help"}, &validateHelp); err != nil || !strings.Contains(validateHelp.String(), "--lineage") {
+		t.Fatalf("review validate help must expose --lineage: %v\n%s", err, validateHelp.String())
 	}
 	for _, test := range []struct {
 		run  func([]string, io.Writer) error
@@ -508,6 +815,286 @@ func TestReviewFacadeHelpAndFlatCompatibilityPathsRemainAvailable(t *testing.T) 
 		if err := test.run([]string{"--help"}, &output); err != nil || !strings.Contains(output.String(), test.want) {
 			t.Fatalf("flat compatibility help %q: %v\n%s", test.want, err, output.String())
 		}
+	}
+}
+
+func TestReviewSchemaExamplesMatchStrictFacadeContracts(t *testing.T) {
+	for _, kind := range []string{"reviewer", "refuter", "validator"} {
+		t.Run(kind, func(t *testing.T) {
+			var output bytes.Buffer
+			if err := RunReview([]string{"schema", kind}, &output); err != nil {
+				t.Fatal(err)
+			}
+			var document struct {
+				Schema   string            `json:"$schema"`
+				ID       string            `json:"$id"`
+				Examples []json.RawMessage `json:"examples"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &document); err != nil || document.Schema == "" || document.ID == "" || len(document.Examples) != 1 {
+				t.Fatalf("schema document = %#v, %v", document, err)
+			}
+			path := filepath.Join(t.TempDir(), kind+".json")
+			if err := os.WriteFile(path, document.Examples[0], 0o600); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "reviewer":
+				if _, err := readFacadeReviewerResults([]string{path}); err != nil {
+					t.Fatal(err)
+				}
+			case "refuter":
+				var value facadeRefuterResult
+				if err := readFacadeJSON(path, &value); err != nil {
+					t.Fatal(err)
+				}
+			case "validator":
+				var value facadeValidationResult
+				if err := readFacadeJSON(path, &value); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := value.compact(reviewtransaction.EmptyFixDeltaHash, []string{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestReviewerSchemaRequiresRuntimeMandatoryFindingEvidence(t *testing.T) {
+	var schema struct {
+		Properties map[string]struct {
+			MinItems int `json:"minItems"`
+			Items    struct {
+				Required []string `json:"required"`
+				AllOf    []struct {
+					Then struct {
+						Required []string `json:"required"`
+					} `json:"then"`
+				} `json:"allOf"`
+				Properties map[string]struct {
+					MinItems int `json:"minItems"`
+				} `json:"properties"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(reviewInputSchemas["reviewer"], &schema); err != nil {
+		t.Fatal(err)
+	}
+	wantRequired := []string{"location", "severity", "claim", "proof_refs"}
+	wantSevere := []string{"evidence_class", "causal_disposition"}
+	if !reflect.DeepEqual(schema.Properties["findings"].Items.Required, wantRequired) || len(schema.Properties["findings"].Items.AllOf) != 1 || !reflect.DeepEqual(schema.Properties["findings"].Items.AllOf[0].Then.Required, wantSevere) || schema.Properties["evidence"].MinItems != 1 || schema.Properties["findings"].Items.Properties["proof_refs"].MinItems != 1 {
+		t.Fatalf("reviewer schema requirements = %#v", schema)
+	}
+
+	for name, payload := range map[string]string{
+		"missing location":              `{"findings":[{"severity":"CRITICAL","claim":"x","proof_refs":["proof"],"evidence_class":"deterministic","causal_disposition":"introduced"}],"evidence":["reviewed"]}`,
+		"empty evidence":                `{"findings":[],"evidence":[]}`,
+		"empty proof refs":              `{"findings":[{"location":"x.go:1","severity":"CRITICAL","claim":"x","proof_refs":[],"evidence_class":"deterministic","causal_disposition":"introduced"}],"evidence":["reviewed"]}`,
+		"missing severe classification": `{"findings":[{"location":"x.go:1","severity":"CRITICAL","claim":"x","proof_refs":["proof"]}],"evidence":["reviewed"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "reviewer.json")
+			if err := os.WriteFile(path, []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			results, err := readFacadeReviewerResults([]string{path})
+			if err != nil {
+				return
+			}
+			state := reviewtransaction.CompactState{SelectedLenses: []string{reviewtransaction.LensReliability}}
+			input, err := prepareCompactReviewerResults(state, results, facadeRefuterResult{})
+			if err == nil {
+				err = state.CompleteReview(input)
+			}
+			if err == nil {
+				t.Fatal("runtime accepted schema-invalid reviewer input")
+			}
+		})
+	}
+}
+
+func TestReviewSchemasRequireConcreteEvidenceStrings(t *testing.T) {
+	for _, kind := range []string{"reviewer", "refuter", "validator"} {
+		if !bytes.Contains(reviewInputSchemas[kind], []byte(`"pattern":"\\S"`)) {
+			t.Fatalf("%s schema lacks concrete-evidence pattern", kind)
+		}
+	}
+}
+
+func TestReviewFacadeRejectsMalformedInputsWithoutConsumingIterativeCorrection(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\n01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	started := startFacadeReview(t, repo)
+	store, _ := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
+	assertUnchanged := func(before string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("malformed input was accepted")
+		}
+		after, loadErr := store.Load()
+		if loadErr != nil || after.Revision != before {
+			t.Fatalf("malformed input changed authority: %v, %#v", loadErr, after)
+		}
+	}
+	malformed := filepath.Join(t.TempDir(), "malformed.json")
+	if err := os.WriteFile(malformed, []byte(`{"findings":[],"evidence":[],"unknown":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, _ := store.Load()
+	assertUnchanged(record.Revision, RunReviewFacadeFinalize([]string{"--cwd", repo, "--result", malformed}, io.Discard))
+
+	reviewer := filepath.Join(t.TempDir(), "reviewer.json")
+	writeReviewCLIJSON(t, reviewer, facadeReviewerResult{Findings: []facadeFinding{{Location: "tracked.txt:5", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"candidate-only failure"}, EvidenceClass: reviewtransaction.EvidenceInferential, CausalDisposition: reviewtransaction.CausalIntroduced}}, Evidence: []string{"reviewed once"}})
+	if err := os.WriteFile(malformed, []byte(`{"results":[],"unknown":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertUnchanged(record.Revision, RunReviewFacadeFinalize([]string{"--cwd", repo, "--result", reviewer, "--refuter", malformed}, io.Discard))
+	refuter := filepath.Join(t.TempDir(), "refuter.json")
+	writeReviewCLIJSON(t, refuter, facadeRefuterResult{Results: []facadeRefuterOutcome{{FindingID: "R3-001", Outcome: reviewtransaction.OutcomeCorroborated, ProofRefs: []string{"independent reproduction"}}}})
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--result", reviewer, "--refuter", refuter, "--correction-lines", "6"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\n01\n02\n03\nfirst-fix\n05\n06\n07\n08\n09\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(malformed, []byte(`{"original_criteria":{"passed":false,"evidence":["failed"]},"correction_regression":{"passed":false,"evidence":["failed"]},"follow_ups":[],"unknown":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, _ = store.Load()
+	assertUnchanged(record.Revision, RunReviewFacadeFinalize([]string{"--cwd", repo, "--validation", malformed}, io.Discard))
+	validator := filepath.Join(t.TempDir(), "validator.json")
+	writeReviewCLIJSON(t, validator, facadeValidationResult{OriginalCriteria: facadeValidationCheck{Passed: false, Evidence: []string{"acceptance still fails"}}, CorrectionRegression: facadeValidationCheck{Passed: false, Evidence: []string{"regression still fails"}}, FollowUps: []reviewtransaction.FollowUp{}})
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--validation", validator}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := store.Load()
+	if failed.State.State != reviewtransaction.StateCorrectionRequired || failed.State.CumulativeCorrectionLines <= 0 || len(failed.State.LensResults) != 1 {
+		t.Fatalf("failed validation state = %#v", failed.State)
+	}
+
+	remaining := failed.State.CorrectionBudget - failed.State.CumulativeCorrectionLines
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--correction-lines", fmt.Sprint(remaining)}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\n01\n02\n03\nfixed\n05\n06\n07\n08\n09\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeReviewCLIJSON(t, validator, facadeValidationResult{OriginalCriteria: facadeValidationCheck{Passed: true, Evidence: []string{"acceptance passes"}}, CorrectionRegression: facadeValidationCheck{Passed: true, Evidence: []string{"regression passes"}}, FollowUps: []reviewtransaction.FollowUp{}})
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--validation", validator}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	corrected, _ := store.Load()
+	if corrected.State.State != reviewtransaction.StateValidating || corrected.State.CumulativeCorrectionLines > corrected.State.CorrectionBudget || len(corrected.State.CorrectionAttempts) != 2 || len(corrected.State.LensResults) != 1 {
+		t.Fatalf("corrected retry state = %#v", corrected.State)
+	}
+}
+
+func TestReviewRecoverCreatesSuccessorAndDiscoveryRejectsHistoricalAuthority(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("candidate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	started := startFacadeReview(t, repo)
+	resultPath := filepath.Join(t.TempDir(), "review.json")
+	evidencePath := filepath.Join(t.TempDir(), "evidence.txt")
+	writeReviewCLIJSON(t, resultPath, facadeReviewerResult{Findings: []facadeFinding{}, Evidence: []string{"reviewed"}})
+	if err := os.WriteFile(evidencePath, []byte("tests pass\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", started.LineageID, "--result", resultPath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", started.LineageID, "--evidence", evidencePath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	predecessorStore, _ := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
+	predecessor, _ := predecessorStore.Load()
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("changed scope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := RunReview([]string{"recover", "--cwd", repo, "--predecessor-lineage", started.LineageID,
+		"--expected-predecessor-revision", predecessor.Revision, "--successor-lineage", "review-recovered",
+		"--disposition", "scope_changed", "--reason", "candidate changed", "--actor", "maintainer"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var recovered ReviewRecoverResult
+	if err := json.Unmarshal(output.Bytes(), &recovered); err != nil {
+		t.Fatal(err)
+	}
+	if recovered.LineageID != "review-recovered" || recovered.Recovery.PredecessorRevision != predecessor.Revision {
+		t.Fatalf("recovered = %#v", recovered)
+	}
+	output.Reset()
+	if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--lineage", started.LineageID, "--gate", string(reviewtransaction.GatePreCommit)}, &output); err == nil || !strings.Contains(output.String(), "superseded") {
+		t.Fatalf("historical authority validation = %v\n%s", err, output.String())
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", recovered.LineageID, "--result", resultPath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", recovered.LineageID, "--evidence", evidencePath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "tracked.txt")
+	output.Reset()
+	if err := RunReviewFacadeValidate([]string{"--cwd", repo, "--gate", string(reviewtransaction.GatePreCommit)}, &output); err != nil {
+		t.Fatalf("successor validation: %v\n%s", err, output.String())
+	}
+	assertReviewGateResult(t, output.Bytes(), reviewtransaction.GateAllow)
+}
+
+func TestReviewRecoverRetainsStagedProjectionAndIgnoresUnstagedWorkspace(t *testing.T) {
+	repo := initReviewCLIRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("candidate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "--", "tracked.txt")
+	var output bytes.Buffer
+	if err := RunReviewFacadeStart([]string{"--cwd", repo, "--projection", "staged"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var started ReviewFacadeStartResult
+	if err := json.Unmarshal(output.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	resultPath := filepath.Join(t.TempDir(), "review.json")
+	evidencePath := filepath.Join(t.TempDir(), "evidence.txt")
+	writeReviewCLIJSON(t, resultPath, facadeReviewerResult{Findings: []facadeFinding{}, Evidence: []string{"reviewed"}})
+	if err := os.WriteFile(evidencePath, []byte("tests pass\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunReviewFacadeFinalize([]string{"--cwd", repo, "--lineage", started.LineageID, "--result", resultPath, "--evidence", evidencePath}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	predecessorStore, _ := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
+	predecessor, err := predecessorStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("recovered staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "add", "--", "tracked.txt")
+	stagedTree := strings.TrimSpace(runReviewCLIGit(t, repo, "write-tree"))
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("unstaged workspace\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if err := RunReview([]string{"recover", "--cwd", repo, "--predecessor-lineage", started.LineageID,
+		"--expected-predecessor-revision", predecessor.Revision, "--successor-lineage", "review-staged-recovered",
+		"--disposition", "scope_changed", "--reason", "staged scope changed", "--actor", "maintainer"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, "review-staged-recovered")
+	recovered, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State.InitialSnapshot.Projection != reviewtransaction.ProjectionStaged || recovered.State.InitialSnapshot.CandidateTree != stagedTree {
+		t.Fatalf("recovered staged authority = %#v, want index tree %s", recovered.State.InitialSnapshot, stagedTree)
 	}
 }
 
@@ -706,6 +1293,7 @@ func TestCompactTransportRecoversCorrectedCurrentChangesWithoutIntermediateTrees
 	}
 	clone := filepath.Join(t.TempDir(), "clone")
 	runReviewCLIGit(t, source, "clone", "--no-local", source, clone)
+	runReviewCLIGit(t, source, "branch", "reviewed-base", "HEAD^")
 	for _, tree := range []string{initial.State.InitialSnapshot.CandidateTree, sourceRecord.State.CurrentSnapshot.BaseTree} {
 		command := exec.Command("git", "-C", clone, "cat-file", "-e", tree+"^{tree}")
 		if err := command.Run(); err == nil {
@@ -728,7 +1316,7 @@ func TestCompactTransportRecoversCorrectedCurrentChangesWithoutIntermediateTrees
 		t.Fatal("corrected compact recovery changed state or receipt")
 	}
 	var output bytes.Buffer
-	if err := RunReviewFacadeValidate([]string{"--cwd", clone, "--lineage", started.LineageID, "--gate", string(reviewtransaction.GatePrePush)}, &output); err != nil {
+	if err := RunReviewFacadeValidate([]string{"--cwd", clone, "--lineage", started.LineageID, "--gate", string(reviewtransaction.GatePrePush), "--base-ref", "origin/reviewed-base"}, &output); err != nil {
 		t.Fatalf("corrected recovered gate: %v\n%s", err, output.String())
 	}
 }

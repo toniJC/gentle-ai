@@ -11,6 +11,80 @@ import (
 	"testing"
 )
 
+func TestLegacyCurrentChangesGateRejectsCallerProjectionMismatch(t *testing.T) {
+	for _, gate := range []GateKind{GatePostApply, GatePreCommit} {
+		t.Run(string(gate), func(t *testing.T) {
+			repo := initSnapshotRepo(t)
+			writeSnapshotFile(t, repo, "tracked.txt", "reviewed candidate\n")
+			transaction, receipt, request := nativeGateFixture(t, repo, "legacy-projection-mismatch-"+string(gate))
+			store, err := AuthoritativeStore(context.Background(), repo, transaction.LineageID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendApprovedStoreChain(t, store, transaction)
+			bindGateRequestToStore(t, &request, store)
+			request.Gate = gate
+			request.Target.Projection = ProjectionStaged
+
+			if got := EvaluateNativeGate(context.Background(), repo, receipt, request); got.Result != GateInvalidated || !strings.Contains(got.Reason, "projection") {
+				t.Fatalf("caller-selected projection = %#v", got)
+			}
+		})
+	}
+}
+
+func TestCompactStagedPreCommitBindsIndexDespiteWorkspaceDivergence(t *testing.T) {
+	repo := initSnapshotRepo(t)
+	writeSnapshotFile(t, repo, "tracked.txt", "staged candidate\n")
+	gitSnapshot(t, repo, "add", "--", "tracked.txt")
+	state := newCompactStartStateForTarget(t, repo, "compact-staged-precommit", Target{Kind: TargetCurrentChanges, Projection: ProjectionStaged, IntendedUntracked: []string{}})
+	store, err := CompactAuthoritativeStore(context.Background(), repo, state.LineageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := store.Replace("", "review/start", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make([]LensResult, len(state.SelectedLenses))
+	for index, lens := range state.SelectedLenses {
+		results[index] = LensResult{Lens: lens, Findings: []Finding{}, Evidence: []string{"reviewed"}}
+	}
+	if err := state.CompleteReview(CompactReviewInput{LensResults: results, Classifications: []FindingEvidence{}, RefuterOutcomes: []EvidenceResult{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Replace(revision, "review/complete-review", state); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.CompleteVerification([]byte("tests pass\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Replace(record.Revision, "review/complete-verification", state); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := state.Receipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("unstaged workspace divergence\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := EvaluateCompactGate(context.Background(), repo, receipt, NativeGateRequestInput{Gate: GatePreCommit, LineageID: state.LineageID}); got.Result != GateAllow {
+		t.Fatalf("matching staged index with divergent workspace = %#v", got)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("mutated index\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitSnapshot(t, repo, "add", "--", "tracked.txt")
+	if got := EvaluateCompactGate(context.Background(), repo, receipt, NativeGateRequestInput{Gate: GatePreCommit, LineageID: state.LineageID}); got.Result != GateScopeChanged {
+		t.Fatalf("mutated staged index = %#v, want scope changed", got)
+	}
+}
+
 func TestCompactPreCommitGatePreservesExactStagedIntendedTransition(t *testing.T) {
 	repo := initSnapshotRepo(t)
 	writeSnapshotFile(t, repo, "tracked.txt", "reviewed tracked change\n")
@@ -227,6 +301,7 @@ func TestCompactGateFinalRecheckRejectsConcurrentAuthorityAndGitChanges(t *testi
 	}{
 		{name: "Git target", mutate: func(t *testing.T, repo string, _ CompactStore, _ CompactState, _ string) {
 			writeSnapshotFile(t, repo, "tracked.txt", "changed during gate\n")
+			gitSnapshot(t, repo, "add", "--", "tracked.txt")
 		}},
 		{name: "authority", mutate: func(t *testing.T, _ string, store CompactStore, state CompactState, revision string) {
 			payload, err := os.ReadFile(store.StatePath())
@@ -260,6 +335,7 @@ func TestCompactGateFinalRecheckRejectsConcurrentAuthorityAndGitChanges(t *testi
 			revision, _ = store.Replace(revision, "review/complete-verification", state)
 			receipt, _ := state.Receipt()
 			_ = WriteCompactReceiptAtomic(store.ReceiptPath(), receipt)
+			gitSnapshot(t, repo, "add", "--", "tracked.txt")
 			originalHook := finalGateAuthorizationHook
 			finalGateAuthorizationHook = func() {
 				finalGateAuthorizationHook = originalHook
@@ -281,8 +357,11 @@ func TestCompactPrePRGatePreservesBoundaryContextForExactAndUnavailableSelectors
 	gitSnapshot(t, repo, "commit", "-m", "candidate")
 	state, _, receipt := approvedCompactRevisionFixture(t, repo, "compact-pre-pr-boundary")
 	base := trimGit(gitSnapshot(t, repo, "rev-parse", "HEAD^"))
+	branch := currentBranch(context.Background(), repo)
+	remote := configurePublicationRemote(t, repo, branch)
+	gitSnapshot(t, repo, "--git-dir", remote, "branch", "reviewed-base", base)
 
-	exact := EvaluateCompactGate(context.Background(), repo, receipt, NativeGateRequestInput{Gate: GatePrePR, LineageID: state.LineageID, BaseRef: base})
+	exact := EvaluateCompactGate(context.Background(), repo, receipt, NativeGateRequestInput{Gate: GatePrePR, LineageID: state.LineageID, BaseRef: "origin/reviewed-base"})
 	if exact.Result != GateAllow || exact.Context.PrePRBoundary == nil || exact.Context.PrePRBoundary.Commit != base {
 		t.Fatalf("exact compact pre-PR boundary = %#v", exact)
 	}
@@ -300,8 +379,8 @@ func TestCompactPrePRGatePreservesBoundaryContextForExactAndUnavailableSelectors
 		t.Fatalf("unavailable compact pre-PR context round trip = %#v, %v", parsed, err)
 	}
 
-	mismatched := EvaluateCompactGate(context.Background(), repo, receipt, NativeGateRequestInput{Gate: GatePrePR, LineageID: state.LineageID, BaseRef: "HEAD"})
-	if mismatched.Result == GateAllow || mismatched.Context.PrePRBoundary == nil || mismatched.Context.PrePRBoundary.Selector != "HEAD" || mismatched.Context.Denial == nil || mismatched.Context.Denial.Stage != "receipt-binding" {
+	mismatched := EvaluateCompactGate(context.Background(), repo, receipt, NativeGateRequestInput{Gate: GatePrePR, LineageID: state.LineageID, BaseRef: "origin/" + branch})
+	if mismatched.Result == GateAllow || mismatched.Context.PrePRBoundary == nil || mismatched.Context.Denial == nil || mismatched.Context.Denial.Stage != "receipt-binding" {
 		t.Fatalf("mismatched compact pre-PR boundary = %#v", mismatched)
 	}
 }
@@ -329,7 +408,7 @@ func TestCompactPrePRGateInvalidatesSelectedBaseAndHeadRaces(t *testing.T) {
 		mutate func(t *testing.T, fixture *compatiblePrePRFixture)
 	}{
 		{name: "selected base moves", mutate: func(t *testing.T, fixture *compatiblePrePRFixture) {
-			gitSnapshot(t, fixture.repo, "update-ref", "refs/heads/main", fixture.originalBaseCommit)
+			gitSnapshot(t, fixture.repo, "--git-dir", fixture.remote, "update-ref", "refs/heads/main", fixture.originalBaseCommit)
 		}},
 		{name: "head moves", mutate: func(t *testing.T, fixture *compatiblePrePRFixture) {
 			gitSnapshot(t, fixture.repo, "commit", "--allow-empty", "-m", "move head")
