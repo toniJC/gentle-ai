@@ -81,6 +81,7 @@ func TestNormalizeInstallFlagsDefaults(t *testing.T) {
 			model.ComponentGGA,
 			model.ComponentClaudeTheme,
 			model.ComponentOpenCodeGentleLogo,
+			model.ComponentBIPPlan,
 			model.ComponentPersona,
 		},
 	}

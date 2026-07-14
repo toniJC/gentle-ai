@@ -35,6 +35,8 @@ func ComponentsForPreset(preset PresetID, persona PersonaID) []ComponentID {
 			ComponentGGA,
 		}
 		components = append(components, installSafePresetVisualComponents()...)
+		// BIP Blueprint: additive default; see presets_bip.go — do not merge into upstream logic
+		components = WithBIPPlanDefault(components)
 	}
 	if persona != PersonaCustom {
 		components = append(components, ComponentPersona)
