@@ -1,6 +1,6 @@
 Select Skills
 
-Toggle skills with enter or space. All are pre-selected by default.
+Toggle skills with enter or space. SDD and Foundation skills are pre-selected; BIP Blueprint is opt-in.
 
 SDD Skills
 ▸ [x] SDD Init
@@ -18,8 +18,30 @@ SDD Skills
 Foundation Skills
   [x] Go Testing
   [x] Skill Creator
+  [x] Skill Improver
   [x] Branch & PR
   [x] Issue Creation
+  [x] Skill Registry
+  [x] Chained PR
+  [x] Cognitive Doc Design
+  [x] Comment Writer
+  [x] Work Unit Commits
+
+BIP Blueprint (opt-in)
+  [ ] BIP Plan: Onboard
+  [ ] BIP Plan: Brief
+  [ ] BIP Plan: PR/FAQ
+  [ ] BIP Plan: Market Research
+  [ ] BIP Plan: Domain Research
+  [ ] BIP Plan: Technical Research
+  [ ] BIP Plan: PRD Create
+  [ ] BIP Plan: PRD Edit
+  [ ] BIP Plan: PRD Validate
+  [ ] BIP Plan: UX Flows
+  [ ] BIP Plan: UX Journeys
+  [ ] BIP Plan: UX Validate
+  [ ] BIP Plan: Epics & Stories
+  [ ] BIP Plan: Intake
 
   Continue
   Back

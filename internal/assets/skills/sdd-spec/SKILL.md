@@ -25,9 +25,9 @@ If you ARE the `sdd-spec` sub-agent (NOT the orchestrator), the gate above does 
 
 Generated technical artifacts default to English. Do not inherit the user's conversational language or the active persona's regional voice for SDD artifacts unless the user explicitly requests that artifact language or the project convention requires it.
 
-If Spanish technical artifacts are explicitly requested, use neutral/professional Spanish unless the user explicitly asks for a regional variant.
+If technical artifacts are explicitly requested in another language, use a neutral/professional register unless the user explicitly requests a different tone or regional variant.
 
-Public/contextual comments follow the target context language by default. Explicit user language or tone overrides win; Spanish comments default to neutral/professional Spanish unless the user or target context clearly calls for regional tone.
+Public/contextual comments follow the target context language by default. Explicit user language or tone overrides win; otherwise use a neutral/professional register unless the target context clearly calls for another tone or regional variant.
 
 ## Purpose
 
@@ -44,6 +44,7 @@ From the orchestrator:
 > Follow **Section B** (retrieval) and **Section C** (persistence) from `skills/_shared/sdd-phase-common.md`.
 
 - **engram**: Read `sdd/{change-name}/proposal` (required). If specs span multiple domains, concatenate into a single artifact with domain headers. Save as `sdd/{change-name}/spec`.
+- **engram (BIP Blueprint)**: Resolve intake via the bridge: read `blueprint/{change-name}/handoff` (optional, when present). If present, verify its `idea_slug` equals this `change-name` and consume it as pre-shaped input; then read the `bip-plan-intake` key it lists — `blueprint/{change-name}/bip-plan-intake` (optional, when present); its structured `acceptance_criteria` are the AUTHORITATIVE source for Scenarios. When a handoff was consumed, the drafted spec artifact MUST include the annotation `Derived from: blueprint/{change-name}/*`. If no `blueprint/{change-name}/handoff` exists, proceed as a normal SDD change; do not scan for a foreign-slug handoff.
 - **openspec**: Read and follow `skills/_shared/openspec-convention.md`.
 - **hybrid**: Follow BOTH conventions — persist to Engram (single concatenated artifact) AND write domain files to filesystem.
 - **none**: Return result only. Never create or modify project files.

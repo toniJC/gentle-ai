@@ -136,6 +136,8 @@ func TestGoldenSDD_OpenCode(t *testing.T) {
 	// Golden-check a representative command file.
 	sddInit := readTestFile(t, filepath.Join(home, ".config", "opencode", "commands", "sdd-init.md"))
 	assertGolden(t, "sdd-opencode-cmd-sdd-init.golden", sddInit)
+	sddApply := readTestFile(t, filepath.Join(home, ".config", "opencode", "commands", "sdd-apply.md"))
+	assertGolden(t, "sdd-opencode-cmd-sdd-apply.golden", sddApply)
 
 	// Golden-check a representative SDD skill file.
 	skillInit := readTestFile(t, filepath.Join(home, ".config", "opencode", "skills", "sdd-init", "SKILL.md"))
@@ -519,6 +521,32 @@ func TestGoldenPersona_Claude_Neutral(t *testing.T) {
 	// existed for this file before the canonical-channel change.
 	outputStyle := readTestFile(t, filepath.Join(home, ".claude", "output-styles", "neutral.md"))
 	assertGolden(t, "persona-claude-neutral-outputstyle.golden", outputStyle)
+}
+
+// TestGoldenPersona_Claude_Bipper pins T4.6: Bipper's CLAUDE.md residual
+// section content, while reusing the SAME gentleman output-style/settings
+// goldens (design decision — no dedicated output-style-bipper.md in v1).
+func TestGoldenPersona_Claude_Bipper(t *testing.T) {
+	home := t.TempDir()
+
+	result, err := persona.Inject(home, claudeAdapter(), model.PersonaBipper)
+	if err != nil {
+		t.Fatalf("persona.Inject(claude, bipper) error = %v", err)
+	}
+	if !result.Changed {
+		t.Fatalf("persona.Inject(claude, bipper) changed = false")
+	}
+
+	claudeMD := readTestFile(t, filepath.Join(home, ".claude", "CLAUDE.md"))
+	assertGolden(t, "persona-claude-bipper.golden", claudeMD)
+
+	// Reuses the gentleman-class output-style overlay and settings value —
+	// same golden files as TestGoldenPersona_Claude_Gentleman, not new ones.
+	outputStyle := readTestFile(t, filepath.Join(home, ".claude", "output-styles", "gentleman.md"))
+	assertGolden(t, "persona-claude-gentleman-outputstyle.golden", outputStyle)
+
+	settingsJSON := readTestFile(t, filepath.Join(home, ".claude", "settings.json"))
+	assertGolden(t, "persona-claude-gentleman-settings.golden", settingsJSON)
 }
 
 func TestGoldenPersona_OpenCode_Gentleman(t *testing.T) {

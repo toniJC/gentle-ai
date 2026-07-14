@@ -93,7 +93,7 @@ Refresh managed assets to the current version. Use after `brew upgrade gentle-ai
 
 > **Important:** `gentle-ai sync` updates the agents recorded as installed by Gentle AI, not every AI agent config directory on your machine.
 >
-> Gentle AI stores your selected install targets in `~/.gentle-ai/state.json`. Future `sync` runs use that stored selection so Gentle AI does not accidentally write into tools you did not choose to manage. If you rerun install and select only one agent, that new selection becomes the default sync scope.
+> Gentle AI stores your selected install targets in `~/.bip-ai/state.json`. Future `sync` runs use that stored selection so Gentle AI does not accidentally write into tools you did not choose to manage. If you rerun install and select only one agent, that new selection becomes the default sync scope.
 >
 > Before syncing, you can preview the active scope with `gentle-ai sync --dry-run`. If you want to sync agents outside the stored selection, pass them explicitly with `--agent`.
 
@@ -101,7 +101,7 @@ Refresh managed assets to the current version. Use after `brew upgrade gentle-ai
 # Preview which agents sync will update
 gentle-ai sync --dry-run
 
-# Sync the agents currently registered in ~/.gentle-ai/state.json
+# Sync the agents currently registered in ~/.bip-ai/state.json
 gentle-ai sync
 
 # Sync specific agents only
@@ -147,7 +147,7 @@ If no `--component` flag is provided for a partial uninstall, `gentle-ai` remove
 
 ### update / upgrade
 
-Check for and install new versions of `gentle-ai` itself. The pre-upgrade backup snapshot covers only the agents recorded in `state.InstalledAgents` (`~/.gentle-ai/state.json`) — not every agent config directory that exists on your machine.
+Check for and install new versions of `gentle-ai` itself. The pre-upgrade backup snapshot covers only the agents recorded in `state.InstalledAgents` (`~/.bip-ai/state.json`) — not every agent config directory that exists on your machine.
 
 ```bash
 # Check if a newer version is available
@@ -203,7 +203,7 @@ Checks performed:
 | Check | What it verifies |
 |-------|-----------------|
 | Tool binaries | Required tools present on `PATH`; shadow detection (wrong binary resolves first) |
-| `state.json` validity | Parses `~/.gentle-ai/state.json` and reports any schema/corruption issues |
+| `state.json` validity | Parses `~/.bip-ai/state.json` and reports any schema/corruption issues |
 | Engram MCP reachability | Confirms the Engram MCP server responds |
 | Disk space | Warns when available space is critically low |
 

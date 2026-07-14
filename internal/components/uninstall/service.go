@@ -13,9 +13,13 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
+	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/internal/components/gga"
+	"github.com/gentleman-programming/gentle-ai/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/internal/components/sdd"
+	"github.com/gentleman-programming/gentle-ai/internal/components/skills"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 	"github.com/gentleman-programming/gentle-ai/internal/state"
 )
@@ -86,6 +90,7 @@ var (
 		model.ComponentClaudeTheme,
 		model.ComponentOpenCodeGentleLogo,
 		model.ComponentGGA,
+		model.ComponentBIPPlan,
 	}
 	fullAgentRemovalComponents = []model.ComponentID{
 		model.ComponentPersona,
@@ -142,7 +147,7 @@ func NewService(homeDir, workspaceDir, appVersion string) (*Service, error) {
 		return nil, fmt.Errorf("create adapter registry: %w", err)
 	}
 
-	backupRoot := filepath.Join(homeDir, ".gentle-ai", "backups")
+	backupRoot := filepath.Join(homeDir, brand.DataDir, "backups")
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
 		return nil, fmt.Errorf("create backup root %q: %w", backupRoot, err)
 	}
@@ -306,7 +311,7 @@ func (s *Service) CompleteUninstall() (Result, error) {
 		return result, err
 	}
 
-	result.ManualActions = append(result.ManualActions, "To completely remove gentle-ai from your system, delete the executable (e.g., rm -f $(which gentle-ai))")
+	result.ManualActions = append(result.ManualActions, "To completely remove "+brand.DisplayName+" from your system, delete the executable (e.g., rm -f $(which "+brand.CLIName+"))")
 	return result, nil
 }
 
@@ -363,6 +368,11 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 	}
 
 	backupTargets[state.Path(s.homeDir)] = struct{}{}
+	if slices.Contains(agentIDs, model.AgentPi) {
+		for _, target := range communitytool.PiCodeGraphPaths(s.homeDir, s.workspaceDir) {
+			backupTargets[target] = struct{}{}
+		}
+	}
 
 	orderedTargets := make([]string, 0, len(backupTargets))
 	for target := range backupTargets {
@@ -396,6 +406,17 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	result := Result{
 		Manifest:   manifest,
 		BackupPath: snapshotDir,
+	}
+	// Pi ownership hashes include the shared MCP file. Remove its managed entry
+	// before other component cleanup (notably Engram) mutates that file, otherwise
+	// an unrelated mutation is indistinguishable from user drift.
+	if slices.Contains(agentsToRemove, model.AgentPi) {
+		piResult, piErr := communitytool.UninstallPiCodeGraph(s.homeDir)
+		if piErr != nil {
+			return result, fmt.Errorf("remove Pi CodeGraph integration: %w", piErr)
+		}
+		result.ChangedFiles = append(result.ChangedFiles, piResult.Files...)
+		result.ManualActions = append(result.ManualActions, piResult.ManualActions...)
 	}
 
 	for _, op := range p.operations {
@@ -530,7 +551,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 		}
 	case model.ComponentClaudeTheme:
 		if adapter.Agent() == model.AgentClaudeCode {
-			path := filepath.Join(homeDir, ".claude", "themes", "gentleman.json")
+			path := filepath.Join(homeDir, ".claude", "themes", "bip.json")
 			targets = append(targets, path)
 			ops = append(ops, removeFile(path), removeDirIfEmpty(filepath.Dir(path)))
 		}
@@ -593,7 +614,11 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			ops = append(ops, rewriteSkillRegistryHook(path))
 		}
 		if path := adapter.SettingsPath(homeDir); path != "" && adapter.Agent() == model.AgentOpenCode {
-			targets = append(targets, path)
+			defaultPlan, err := opencodedefault.PrepareUninstall(path)
+			if err != nil {
+				return nil, nil, err
+			}
+			targets = append(targets, path, opencodedefault.OwnershipPath(path))
 			paths := make([]jsonPath, 0, len(configuredAgents))
 			for _, agentKey := range configuredAgents {
 				paths = append(paths, jsonPath{"agent", agentKey})
@@ -616,7 +641,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 				}
 			}
 
-			ops = append(ops, rewriteJSONFile(path, paths...))
+			ops = append(ops, rewriteOpenCodeSDDSettings(path, defaultPlan, paths...))
 
 			pluginDir := filepath.Join(homeDir, ".config", "opencode", "plugins")
 			for _, pluginPath := range []string{
@@ -629,7 +654,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			}
 			ops = append(ops, removeDirIfEmpty(pluginDir))
 
-			modelVariantsCacheDir := filepath.Join(homeDir, ".gentle-ai", "cache")
+			modelVariantsCacheDir := filepath.Join(homeDir, brand.DataDir, "cache")
 			for _, cachePath := range modelVariantsCachePaths(modelVariantsCacheDir) {
 				targets = append(targets, cachePath)
 				ops = append(ops, removeFile(cachePath))
@@ -683,6 +708,20 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			}
 			ops = append(ops, removeDirIfEmpty(agentsDir))
 		}
+	case model.ComponentBIPPlan:
+		if !adapter.SupportsSkills() {
+			break
+		}
+		skillDir := adapter.SkillsDir(homeDir)
+		if skillDir == "" {
+			break
+		}
+		for _, skillID := range skills.BIPPlanSkillIDs() {
+			dirPath := filepath.Join(skillDir, string(skillID))
+			targets = append(targets, dirPath)
+			ops = append(ops, removeTree(dirPath))
+		}
+		ops = append(ops, removeDirIfEmpty(skillDir))
 	case model.ComponentGGA:
 		for _, path := range globalBackupTargets(homeDir) {
 			targets = append(targets, path)
@@ -855,6 +894,24 @@ func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
 	}
 }
 
+func rewriteOpenCodeSDDSettings(path string, plan *opencodedefault.UninstallPlan, jsonPaths ...jsonPath) operation {
+	return operation{typeID: opRewriteFile, path: path, apply: func(path string) (bool, bool, error) {
+		raw, err := readManagedFile(path)
+		exists := err == nil
+		if err != nil && !os.IsNotExist(err) {
+			return false, false, err
+		}
+		updated := raw
+		if exists {
+			updated, _, err = removeJSONPaths(raw, jsonPaths...)
+			if err != nil {
+				return false, false, err
+			}
+		}
+		return plan.Apply(updated, exists)
+	}}
+}
+
 func rewriteSkillRegistryHook(path string) operation {
 	return operation{
 		typeID: opRewriteFile,
@@ -920,7 +977,10 @@ func removeSkillRegistryHook(raw []byte) ([]byte, bool, error) {
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && strings.Contains(cmd, "gentle-ai skill-registry refresh") {
+				// Match both the current bip-ai command and the legacy
+				// gentle-ai literal so uninstall removes the hook
+				// regardless of which build originally installed it (R6).
+				if ok && (strings.Contains(cmd, "gentle-ai skill-registry refresh") || strings.Contains(cmd, brand.CLIName+" skill-registry refresh")) {
 					changed = true
 					continue
 				}

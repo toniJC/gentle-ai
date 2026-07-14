@@ -10,12 +10,16 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/internal/assets"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/catalog"
 	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/internal/components/skills"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 	"github.com/gentleman-programming/gentle-ai/internal/opencode"
 )
+
+const legacyMandatoryWording = "TOTALMENTE " + "obligatorio"
 
 type InjectionResult struct {
 	Changed bool
@@ -225,6 +229,14 @@ func Inject(homeDir string, adapter agents.Adapter, sddMode model.SDDModeID, opt
 	if err := validateOpenClawWorkspacePath(homeDir, adapter); err != nil {
 		return InjectionResult{}, err
 	}
+	var defaultPlan *opencodedefault.InstallPlan
+	if adapter.Agent() == model.AgentOpenCode {
+		var err error
+		defaultPlan, err = opencodedefault.PrepareInstall(adapter.SettingsPath(homeDir))
+		if err != nil {
+			return InjectionResult{}, err
+		}
+	}
 
 	var opts InjectOptions
 	if len(options) > 0 {
@@ -405,7 +417,7 @@ func Inject(homeDir string, adapter agents.Adapter, sddMode model.SDDModeID, opt
 					continue
 				}
 
-				content := assets.MustRead(commandsAssetDir + "/" + entry.Name())
+				content := renderBoundedReviewAsset(commandsAssetDir + "/" + entry.Name())
 				path := filepath.Join(commandsDir, entry.Name())
 				writeResult, err := filemerge.WriteFileAtomic(path, []byte(content), 0o644)
 				if err != nil {
@@ -538,6 +550,14 @@ func Inject(homeDir string, adapter agents.Adapter, sddMode model.SDDModeID, opt
 				}
 				changed = changed || profileResult.writeResult.Changed
 				mergedSettingsBytes = profileResult.merged
+			}
+			if defaultPlan != nil {
+				defaultChanged, defaultErr := defaultPlan.Apply()
+				if defaultErr != nil {
+					return InjectionResult{}, defaultErr
+				}
+				changed = changed || defaultChanged
+				files = append(files, opencodedefault.OwnershipPath(settingsPath))
 			}
 		}
 	}
@@ -701,6 +721,7 @@ func Inject(homeDir string, adapter agents.Adapter, sddMode model.SDDModeID, opt
 			}
 
 			if isMarkdownSubAgentPromptFile(entry.Name()) {
+				contentStr = injectCodeGraphToolGrantIntoPrompt(contentStr, adapter.Agent(), opts.CodeGraphGuidanceMarkdown)
 				contentStr = injectCodeGraphGuidanceIntoPrompt(contentStr, opts.CodeGraphGuidanceMarkdown)
 			}
 			outPath := filepath.Join(agentsDir, entry.Name())
@@ -929,17 +950,13 @@ func inlineOpenCodeSDDPrompts(overlayBytes []byte, homeDir, settingsPath string,
 }
 
 func expandOpenCodeBoundedReviewAgents(agentsMap map[string]any) {
-	contract := boundedReviewContract()
-	for _, name := range []string{"review-risk", "review-readability", "review-reliability", "review-resilience"} {
+	for _, name := range opencode.ReviewLensPhases() {
 		agent, ok := agentsMap[name].(map[string]any)
 		if !ok {
 			continue
 		}
-		prompt, _ := agent["prompt"].(string)
-		if marker := strings.Index(prompt, "Review execution contract:"); marker >= 0 {
-			prompt = strings.TrimSpace(prompt[:marker])
-		}
-		agent["prompt"] = prompt + "\n\n" + contract
+		prompt, _ := reviewerPrompt(name)
+		agent["prompt"] = prompt
 		agent["tools"] = map[string]any{"read": true, "write": false, "edit": false, "bash": false, "task": false}
 	}
 
@@ -948,12 +965,11 @@ func expandOpenCodeBoundedReviewAgents(agentsMap map[string]any) {
 		if !ok {
 			continue
 		}
-		prompt, _ := agent["prompt"].(string)
-		agent["prompt"] = strings.TrimSpace(prompt) + " Judgment Day replaces ordinary 4R, uses at most two scoped fix/re-judgment rounds, and never launches review-refuter. Return one read-only judgment result and terminate."
+		agent["prompt"] = judgmentDayReviewerContract()
 		agent["tools"] = map[string]any{"read": true, "write": false, "edit": false, "bash": false, "task": false}
 	}
 
-	if refuter, ok := agentsMap[reviewRefuterAgentName].(map[string]any); ok {
+	if refuter, ok := agentsMap[opencode.ReviewRefuterAgent].(map[string]any); ok {
 		refuter["prompt"] = "You are the detached read-only refuter for exactly ONE transaction-wide inferential batch. Receive every inferential severe neutral claim and proof reference, return one corroborated | refuted | inconclusive result per finding, add no findings, modify nothing, return one complete result, and terminate. Missing or malformed entries are inconclusive."
 		refuter["tools"] = map[string]any{"read": true, "write": false, "edit": false, "bash": false, "task": false}
 	}
@@ -1050,6 +1066,7 @@ func removeLegacyOpenCodePlainChatPreflightLines(prompt string) string {
 }
 
 func ensurePreservedOpenCodeDelegationHardGates(prompt string) string {
+	prompt = migrateLegacyMandatoryWordingInDelegationHardGates(prompt)
 	prompt = strings.NewReplacer(
 		"run a fresh-context review unless the diff is trivial docs/text",
 		"run the concrete review lens(es) selected by Review Lens Selection unless the diff is trivial (tier 1)",
@@ -1060,7 +1077,7 @@ func ensurePreservedOpenCodeDelegationHardGates(prompt string) string {
 		"use fresh context for adversarial review of diffs, conflicts, PR readiness, and incidents",
 		"run fresh adversarial lenses only inside one explicit review/start(target); PR readiness and incidents validate the receipt",
 		"before commit, push, or PR after code changes, run the concrete review lens(es) selected by Review Lens Selection unless the diff is trivial (tier 1)",
-		"before commit, push, PR, or release, validate the same content-bound receipt with native review-validate; never create a review budget at the gate",
+		"before commit, push, PR, or release, validate the same content-bound receipt with native `"+brand.CLIName+" review validate --gate <gate> --cwd <repo>`; never create a review budget at the gate",
 		"after wrong `cwd`, accidental repo/worktree mutation, merge recovery, confusing test command, or environment workaround, stop and run the concrete audit/review lens(es) selected by Review Lens Selection before continuing",
 		"after a workflow incident, prove code, configuration, generated-artifact, and provenance targets remain immutable, then validate the existing receipt",
 	).Replace(prompt)
@@ -1070,7 +1087,7 @@ func ensurePreservedOpenCodeDelegationHardGates(prompt string) string {
 <!-- gentle-ai:delegation-hard-gates-migration -->
 ### Mandatory Delegation Triggers (Non-Skippable)
 
-These gates are non-skippable hard gates, not recommendations. They are TOTALMENTE obligatorio: do not skip them, do not weaken them, and do not replace delegation-required gates with inline execution. Tool unavailability is not a waiver; document it, stop the blocked delegated work, and perform the closest fresh-context audit only where the fired rule calls for review/audit.
+These gates are non-skippable hard gates, not recommendations. They are fully mandatory: do not skip them, do not weaken them, and do not replace delegation-required gates with inline execution. Tool unavailability is not a waiver; document it, stop the blocked delegated work, and perform the closest fresh-context audit only where the fired rule calls for review/audit.
 
 Semantic guard: **delegate** means using OpenCode's native Task tool to invoke a configured sub-agent. Running local scripts, Python, or Bash inline is execution, not delegation.
 
@@ -1078,7 +1095,7 @@ Do not pass these rules to child agents as permission to spawn more agents; chil
 
 1. **4-file rule**: if understanding requires reading 4+ files, delegate a narrow exploration/mapping task. If delegation tooling is unavailable, document the blocker and stop the exploration instead of reading everything inline.
 2. **Multi-file write rule**: if implementation will touch 2+ non-trivial files, delegate one writer. If delegation tooling is unavailable, document the blocker and stop the implementation; a fresh review is required after delegated implementation, not a substitute for delegation.
-3. **Lifecycle receipt rule**: before commit, push, PR, or release, validate the same content-bound receipt with native ` + "`review-validate`" + `; follow missing/scope-changed/invalidated/escalated action and never launch a lens, Judgment Day, or new budget at the gate.
+3. **Lifecycle receipt rule**: before commit, push, PR, or release, run one native ` + "`" + brand.CLIName + " review validate --gate <gate> --cwd <repo>`" + ` command for the same content-bound receipt; let the facade discover authority and artifacts, follow missing/scope-changed/invalidated/escalated action, and never launch a lens, Judgment Day, or new budget at the gate.
 4. **Incident rule**: after a workflow incident, prove code, configuration, generated-artifact, and provenance targets remain immutable, then validate the existing receipt. Any changed target requires explicit scope action, not reopened review.
 5. **Long-session rule**: after roughly 20 tool calls, 5 exploratory file reads, or 2 non-mechanical edits without delegation and growing complexity, pause and delegate the remaining work instead of silently continuing monolithically. If delegation tooling is unavailable, document the blocker and stop the complex work.
 6. **Fresh review rule**: fresh adversarial lenses run only inside one explicit ` + "`review/start(target)`" + `. PR readiness and incidents validate the receipt and never create another budget.
@@ -1104,7 +1121,7 @@ Full 4R is reserved for tier 3; a standard diff never fans out to multiple lense
 
 	if strings.Contains(prompt, "Mandatory Delegation Triggers") &&
 		strings.Contains(prompt, "non-skippable hard gates") &&
-		strings.Contains(prompt, "TOTALMENTE obligatorio") &&
+		strings.Contains(prompt, "fully mandatory") &&
 		strings.Contains(prompt, "4-file rule") &&
 		strings.Contains(prompt, "Multi-file write rule") &&
 		strings.Contains(prompt, "Lifecycle receipt rule") &&
@@ -1144,6 +1161,41 @@ Full 4R is reserved for tier 3; a standard diff never fans out to multiple lense
 	}
 
 	return strings.TrimRight(prompt, "\n") + delegation
+}
+
+func migrateLegacyMandatoryWordingInDelegationHardGates(prompt string) string {
+	const (
+		startMarker = "<!-- gentle-ai:delegation-hard-gates-migration -->"
+		endMarker   = "<!-- /gentle-ai:delegation-hard-gates-migration -->"
+		heading     = "### Mandatory Delegation Triggers (Non-Skippable)"
+	)
+
+	start := strings.Index(prompt, startMarker)
+	end := -1
+	if start >= 0 {
+		if relativeEnd := strings.Index(prompt[start:], endMarker); relativeEnd >= 0 {
+			end = start + relativeEnd + len(endMarker)
+		}
+	}
+	if end < 0 {
+		start = strings.Index(prompt, heading)
+		if start < 0 {
+			return prompt
+		}
+		end = len(prompt)
+		remainder := prompt[start+len(heading):]
+		for _, nextHeading := range []string{"\n### ", "\n## ", "\n# "} {
+			if relativeEnd := strings.Index(remainder, nextHeading); relativeEnd >= 0 {
+				candidateEnd := start + len(heading) + relativeEnd
+				if candidateEnd < end {
+					end = candidateEnd
+				}
+			}
+		}
+	}
+
+	managed := strings.ReplaceAll(prompt[start:end], legacyMandatoryWording, "fully mandatory")
+	return prompt[:start] + managed + prompt[end:]
 }
 
 func ensurePreservedOpenCodeReviewExecutionContract(prompt string) string {
@@ -1403,10 +1455,13 @@ func ensureCodexSkillRegistryHook(hooksPath string) (bool, error) {
 		return false, err
 	}
 
-	const command = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "$PWD" || true`
-	if claudeHookExists(root, command) {
-		return false, nil
-	}
+	const command = brand.CLIName + ` skill-registry refresh --quiet --no-gitignore --cwd "$PWD" || true`
+	// Legacy literal predates the bip-ai rename. Recognizing it here lets
+	// re-sync MIGRATE (not merely tolerate) projects that were synced by an
+	// upstream gentle-ai build before switching to this fork (finding-8 /
+	// R4-001): the legacy hook invokes a binary this fork does not ship and
+	// fails silently (`|| true`), so it must be replaced, not kept.
+	const legacyCommand = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "$PWD" || true`
 
 	hooksRaw, hasHooks := root["hooks"]
 	hooksMap, _ := hooksRaw.(map[string]any)
@@ -1422,17 +1477,25 @@ func ensureCodexSkillRegistryHook(hooksPath string) (bool, error) {
 	if hasSessionStart && sessionStart == nil {
 		return false, fmt.Errorf("Codex hooks %q has unsupported hooks.SessionStart shape: want array", hooksPath)
 	}
-	sessionStart = append(sessionStart, map[string]any{
-		"matcher": "startup|resume|clear|compact",
-		"hooks": []any{
-			map[string]any{
-				"type":          "command",
-				"command":       command,
-				"timeout":       30,
-				"statusMessage": "Refreshing skill registry",
+
+	sessionStart, removedLegacy := removeLegacySkillRegistryHooks(sessionStart, legacyCommand)
+	hasNew := claudeHookListContains(sessionStart, command)
+	if hasNew && !removedLegacy {
+		return false, nil
+	}
+	if !hasNew {
+		sessionStart = append(sessionStart, map[string]any{
+			"matcher": "startup|resume|clear|compact",
+			"hooks": []any{
+				map[string]any{
+					"type":          "command",
+					"command":       command,
+					"timeout":       30,
+					"statusMessage": "Refreshing skill registry",
+				},
 			},
-		},
-	})
+		})
+	}
 	hooksMap["SessionStart"] = sessionStart
 	root["hooks"] = hooksMap
 
@@ -1461,10 +1524,11 @@ func ensureClaudeSkillRegistryHook(settingsPath string) (bool, error) {
 		return false, err
 	}
 
-	const command = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "${CLAUDE_PROJECT_DIR:-$PWD}" || true`
-	if claudeHookExists(root, command) {
-		return false, nil
-	}
+	const command = brand.CLIName + ` skill-registry refresh --quiet --no-gitignore --cwd "${CLAUDE_PROJECT_DIR:-$PWD}" || true`
+	// Legacy literal predates the bip-ai rename; see comment in
+	// ensureCodexSkillRegistryHook for why it must be MIGRATED, not merely
+	// recognized and kept (finding-8 / R4-001).
+	const legacyCommand = `gentle-ai skill-registry refresh --quiet --no-gitignore --cwd "${CLAUDE_PROJECT_DIR:-$PWD}" || true`
 
 	hooksRaw, hasHooks := root["hooks"]
 	hooksMap, _ := hooksRaw.(map[string]any)
@@ -1479,15 +1543,23 @@ func ensureClaudeSkillRegistryHook(settingsPath string) (bool, error) {
 	if hasUserPromptSubmit && userPromptSubmit == nil {
 		return false, fmt.Errorf("Claude settings %q has unsupported hooks.UserPromptSubmit shape: want array", settingsPath)
 	}
-	userPromptSubmit = append(userPromptSubmit, map[string]any{
-		"matcher": "",
-		"hooks": []any{
-			map[string]any{
-				"type":    "command",
-				"command": command,
+
+	userPromptSubmit, removedLegacy := removeLegacySkillRegistryHooks(userPromptSubmit, legacyCommand)
+	hasNew := claudeHookListContains(userPromptSubmit, command)
+	if hasNew && !removedLegacy {
+		return false, nil
+	}
+	if !hasNew {
+		userPromptSubmit = append(userPromptSubmit, map[string]any{
+			"matcher": "",
+			"hooks": []any{
+				map[string]any{
+					"type":    "command",
+					"command": command,
+				},
 			},
-		},
-	})
+		})
+	}
 	hooksMap["UserPromptSubmit"] = userPromptSubmit
 	root["hooks"] = hooksMap
 
@@ -1503,24 +1575,7 @@ func ensureClaudeSkillRegistryHook(settingsPath string) (bool, error) {
 	return wr.Changed, nil
 }
 
-func claudeHookExists(root map[string]any, command string) bool {
-	hooksMap, ok := root["hooks"].(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, key := range []string{"UserPromptSubmit", "SessionStart"} {
-		hookEntries, ok := hooksMap[key].([]any)
-		if !ok {
-			continue
-		}
-		if claudeHookListContains(hookEntries, command) {
-			return true
-		}
-	}
-	return false
-}
-
-func claudeHookListContains(hookEntries []any, command string) bool {
+func claudeHookListContains(hookEntries []any, commands ...string) bool {
 	for _, item := range hookEntries {
 		itemMap, ok := item.(map[string]any)
 		if !ok {
@@ -1532,12 +1587,69 @@ func claudeHookListContains(hookEntries []any, command string) bool {
 		}
 		for _, hook := range hooks {
 			hookMap, ok := hook.(map[string]any)
-			if ok && hookMap["command"] == command {
-				return true
+			if !ok {
+				continue
+			}
+			cmd, _ := hookMap["command"].(string)
+			for _, want := range commands {
+				if cmd == want {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+// removeLegacySkillRegistryHooks strips any hook whose command exactly
+// matches legacyCommand from hookEntries (a UserPromptSubmit/SessionStart
+// list), preserving every other hook untouched. Matcher entries left with no
+// remaining hooks are dropped entirely rather than kept as empty shells. It
+// reports whether anything was removed so callers can distinguish "already
+// correct, no-op" from "migrated legacy command, must write."
+func removeLegacySkillRegistryHooks(hookEntries []any, legacyCommand string) ([]any, bool) {
+	removed := false
+	filtered := make([]any, 0, len(hookEntries))
+	for _, item := range hookEntries {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			filtered = append(filtered, item)
+			continue
+		}
+		hooks, ok := itemMap["hooks"].([]any)
+		if !ok {
+			filtered = append(filtered, item)
+			continue
+		}
+		keptHooks := make([]any, 0, len(hooks))
+		for _, hook := range hooks {
+			hookMap, ok := hook.(map[string]any)
+			if !ok {
+				keptHooks = append(keptHooks, hook)
+				continue
+			}
+			if cmd, _ := hookMap["command"].(string); cmd == legacyCommand {
+				removed = true
+				continue
+			}
+			keptHooks = append(keptHooks, hook)
+		}
+		if len(keptHooks) == 0 {
+			// The entire matcher entry only ever held the legacy hook.
+			continue
+		}
+		if len(keptHooks) == len(hooks) {
+			filtered = append(filtered, item)
+			continue
+		}
+		clone := make(map[string]any, len(itemMap))
+		for k, v := range itemMap {
+			clone[k] = v
+		}
+		clone["hooks"] = keptHooks
+		filtered = append(filtered, clone)
+	}
+	return filtered, removed
 }
 
 // installOpenCodePlugins copies the OpenCode-compatible plugins that gentle-ai
@@ -2330,7 +2442,7 @@ func renderClaudeModelAssignmentsSection(assignments map[string]model.ClaudePhas
 	var b strings.Builder
 	b.WriteString("## Model Assignments\n\n")
 	b.WriteString("Read this table at session start (or before first SDD/Judgment-Day delegation), cache it for the session, and use the mapped alias only for SDD/Judgment-Day phase agents. If an SDD/Judgment-Day phase is missing, use the `default` fallback row. If you do not have access to the assigned model (for example, no Opus access), substitute `sonnet` and continue.\n\n")
-	b.WriteString("The Claude Code session model is controlled by Claude Code itself; Gentle AI does not configure the main orchestrator model. This table applies only to Agent tool calls for SDD/Judgment-Day phase sub-agents, not generic delegation.\n\n")
+	b.WriteString("The Claude Code session model is controlled by Claude Code itself; " + brand.DisplayName + " does not configure the main orchestrator model. This table applies only to Agent tool calls for SDD/Judgment-Day phase sub-agents, not generic delegation.\n\n")
 	b.WriteString("**Mandatory phase model gate:** Agent tool calls for SDD/Judgment-Day phase agents MUST include `model`. Generic/non-SDD delegation MUST NOT use this table; omit `model` unless the user explicitly requested an override. Before each SDD/Judgment-Day Agent call, resolve the target phase to an alias from this table.\n\n")
 	b.WriteString("| Phase | Default Model | Effort | Reason |\n")
 	b.WriteString("|-------|---------------|--------|--------|\n")

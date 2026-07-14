@@ -8,6 +8,17 @@ func TestAgentAntigravity(t *testing.T) {
 	}
 }
 
+// TestPersonaBipperConstant pins the additive PersonaBipper enum value (T4.1).
+// Bipper is a new closed-list persona value, not a rename of an existing one.
+func TestPersonaBipperConstant(t *testing.T) {
+	if PersonaBipper != "bipper" {
+		t.Errorf("PersonaBipper = %q, want %q", PersonaBipper, "bipper")
+	}
+	if PersonaBipper == PersonaGentleman {
+		t.Errorf("PersonaBipper must not collide with PersonaGentleman")
+	}
+}
+
 // Unit 1 — TriggerEvent, TriggerMode, TriggerWhen, TriggerBinding, TriggerRuleSet
 
 // 1.1 — all six TriggerEvent constants exist with correct string values.

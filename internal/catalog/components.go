@@ -19,6 +19,7 @@ var mvpComponents = []Component{
 	{ID: model.ComponentTheme, Name: "OpenCode Theme", Description: "Visual polish: OpenCode color theme"},
 	{ID: model.ComponentClaudeTheme, Name: "Claude Code Theme", Description: "Visual polish: Claude Code color theme"},
 	{ID: model.ComponentOpenCodeGentleLogo, Name: "OpenCode Logo", Description: "Visual polish: OpenCode home logo plugin"},
+	{ID: model.ComponentBIPPlan, Name: "BIP Blueprint", Description: "Pre-implementation product planning (brief, PRD, UX, epics) feeding SDD"},
 }
 
 func MVPComponents() []Component {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 type InstallFlags struct {
@@ -19,7 +21,7 @@ type InstallFlags struct {
 	DryRun     bool
 }
 
-const installChannelHelp = "Gentle AI channel: stable (default), beta, or nightly (alias for beta) — env: GENTLE_AI_CHANNEL"
+const installChannelHelp = brand.DisplayName + " channel: stable (default), beta, or nightly (alias for beta) — env: GENTLE_AI_CHANNEL"
 
 func PrintInstallHelp(w io.Writer) {
 	fmt.Fprint(w, `USAGE

@@ -47,6 +47,14 @@ const (
 	ComponentOpenCodeGentleLogo ComponentID = "opencode-gentle-logo"
 )
 
+// --- BIP Blueprint planning layer (additive; do not merge into block above) ---
+// Dedicated trailing const block per design Rev 2 D6: keeps the ComponentBIPPlan
+// addition isolated in its own hunk to localize rebase collisions
+// (judgment-day A-005/B-009). Do NOT append this to the ComponentID block above.
+const (
+	ComponentBIPPlan ComponentID = "bip-plan"
+)
+
 type UninstallMode string
 
 const (
@@ -89,6 +97,27 @@ const (
 	SkillWorkUnitCommits SkillID = "work-unit-commits"
 )
 
+// --- BIP Blueprint planning layer (additive; do not merge into blocks above) ---
+// Dedicated trailing const block per design Rev 2 D6: keeps the 14 bip-plan-*
+// SkillID additions isolated in their own hunk to localize rebase collisions
+// (judgment-day A-005/B-009). Do NOT append these to the SkillID block above.
+const (
+	SkillBIPPlanOnboard           SkillID = "bip-plan-onboard"
+	SkillBIPPlanBrief             SkillID = "bip-plan-brief"
+	SkillBIPPlanPRFAQ             SkillID = "bip-plan-prfaq"
+	SkillBIPPlanResearchMarket    SkillID = "bip-plan-research-market"
+	SkillBIPPlanResearchDomain    SkillID = "bip-plan-research-domain"
+	SkillBIPPlanResearchTechnical SkillID = "bip-plan-research-technical"
+	SkillBIPPlanPRDCreate         SkillID = "bip-plan-prd-create"
+	SkillBIPPlanPRDEdit           SkillID = "bip-plan-prd-edit"
+	SkillBIPPlanPRDValidate       SkillID = "bip-plan-prd-validate"
+	SkillBIPPlanUXFlows           SkillID = "bip-plan-ux-flows"
+	SkillBIPPlanUXJourneys        SkillID = "bip-plan-ux-journeys"
+	SkillBIPPlanUXValidate        SkillID = "bip-plan-ux-validate"
+	SkillBIPPlanEpicsStories      SkillID = "bip-plan-epics-stories"
+	SkillBIPPlanIntake            SkillID = "bip-plan-intake"
+)
+
 type PersonaID string
 
 const (
@@ -96,6 +125,7 @@ const (
 	PersonaGentlemanNeutralArtifacts PersonaID = "gentleman-neutral-artifacts"
 	PersonaNeutral                   PersonaID = "neutral"
 	PersonaCustom                    PersonaID = "custom"
+	PersonaBipper                    PersonaID = "bipper"
 )
 
 // SystemPromptStrategy defines how an agent's system prompt file is managed.

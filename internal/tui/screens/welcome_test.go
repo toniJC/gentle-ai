@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/tui/screens"
 )
 
@@ -69,25 +70,31 @@ func TestWelcomeOptions_WithProfiles_CountOne(t *testing.T) {
 	}
 }
 
-// TestWelcomeOptions_OptionCount_WithoutProfiles verifies 9 options when showProfiles=false
-// and hasEngines=true (agent option visible).
+// TestWelcomeOptions_OptionCount_WithoutProfiles verifies 12 options when showProfiles=false
+// and hasEngines=true (agent option visible). Slice 3b adds the
+// "Uninstall OpenCode Plugin" shortcut between "OpenCode Community Plugins"
+// and the OpenCode Profiles entry.
 func TestWelcomeOptions_OptionCount_WithoutProfiles(t *testing.T) {
 	opts := screens.WelcomeOptions(nil, true, false, 0, true)
 	// Expected: Start installation, Upgrade tools, Sync configs, Upgrade + Sync,
-	// Configure models, Create your own Agent, OpenCode Community Plugins, Manage backups, Managed uninstall, Community Tools/Plugins, Quit = 11
-	want := 11
+	// Configure models, Create your own Agent, OpenCode Community Plugins,
+	// Uninstall OpenCode Plugin, Manage backups, Managed uninstall,
+	// Community Tools/Plugins, Quit = 12
+	want := 12
 	if len(opts) != want {
 		t.Errorf("WelcomeOptions(showProfiles=false, hasEngines=true) = %d options, want %d; opts: %v", len(opts), want, opts)
 	}
 }
 
-// TestWelcomeOptions_OptionCount_WithProfiles verifies 10 options when showProfiles=true
+// TestWelcomeOptions_OptionCount_WithProfiles verifies 13 options when showProfiles=true
 // and hasEngines=true.
 func TestWelcomeOptions_OptionCount_WithProfiles(t *testing.T) {
 	opts := screens.WelcomeOptions(nil, true, true, 2, true)
 	// Expected: Start installation, Upgrade tools, Sync configs, Upgrade + Sync,
-	// Configure models, Create your own Agent, OpenCode Community Plugins, OpenCode SDD Profiles (2), Manage backups, Managed uninstall, Community Tools/Plugins, Quit = 12
-	want := 12
+	// Configure models, Create your own Agent, OpenCode Community Plugins,
+	// Uninstall OpenCode Plugin, OpenCode SDD Profiles (2), Manage backups,
+	// Managed uninstall, Community Tools/Plugins, Quit = 13
+	want := 13
 	if len(opts) != want {
 		t.Errorf("WelcomeOptions(showProfiles=true, hasEngines=true) = %d options, want %d; opts: %v", len(opts), want, opts)
 	}
@@ -109,12 +116,15 @@ func TestWelcomeOptions_NoEngines_ShowsDisabledLabel(t *testing.T) {
 }
 
 // TestWelcomeOptions_ProfilesInsertedBeforeManageBackups verifies the ordering:
-// profiles option sits between "Create your own Agent" and "Manage backups".
+// profiles option sits between "OpenCode Community Plugins" / "Uninstall OpenCode
+// Plugin" and "Manage backups". Slice 3b inserts the uninstall shortcut between
+// the plugins entry and the profiles entry.
 func TestWelcomeOptions_ProfilesInsertedBeforeManageBackups(t *testing.T) {
 	opts := screens.WelcomeOptions(nil, true, true, 1, true)
 
 	agentIdx := -1
 	pluginsIdx := -1
+	uninstallIdx := -1
 	profilesIdx := -1
 	manageBackupsIdx := -1
 	for i, opt := range opts {
@@ -123,6 +133,9 @@ func TestWelcomeOptions_ProfilesInsertedBeforeManageBackups(t *testing.T) {
 		}
 		if opt == "OpenCode Community Plugins" {
 			pluginsIdx = i
+		}
+		if opt == "Uninstall OpenCode Plugin" {
+			uninstallIdx = i
 		}
 		if strings.HasPrefix(opt, "OpenCode SDD Profiles") {
 			profilesIdx = i
@@ -138,6 +151,9 @@ func TestWelcomeOptions_ProfilesInsertedBeforeManageBackups(t *testing.T) {
 	if pluginsIdx < 0 {
 		t.Fatal("option 'OpenCode Community Plugins' not found")
 	}
+	if uninstallIdx < 0 {
+		t.Fatal("option 'Uninstall OpenCode Plugin' not found")
+	}
 	if profilesIdx < 0 {
 		t.Fatal("option 'OpenCode SDD Profiles' not found")
 	}
@@ -149,9 +165,13 @@ func TestWelcomeOptions_ProfilesInsertedBeforeManageBackups(t *testing.T) {
 		t.Errorf("plugins option at index %d, expected %d (right after 'Create your own Agent' at %d)",
 			pluginsIdx, agentIdx+1, agentIdx)
 	}
-	if profilesIdx != pluginsIdx+1 {
-		t.Errorf("profiles option at index %d, expected %d (right after plugins at %d)",
-			profilesIdx, pluginsIdx+1, pluginsIdx)
+	if uninstallIdx != pluginsIdx+1 {
+		t.Errorf("'Uninstall OpenCode Plugin' at index %d, expected %d (right after plugins at %d)",
+			uninstallIdx, pluginsIdx+1, pluginsIdx)
+	}
+	if profilesIdx != uninstallIdx+1 {
+		t.Errorf("profiles option at index %d, expected %d (right after uninstall at %d)",
+			profilesIdx, uninstallIdx+1, uninstallIdx)
 	}
 	if manageBackupsIdx != profilesIdx+1 {
 		t.Errorf("'Manage backups' at index %d, expected %d (right after profiles at %d)",
@@ -181,6 +201,15 @@ func TestWelcomeOptions_IncludesManagedUninstall(t *testing.T) {
 
 	if !found {
 		t.Fatalf("expected 'Managed uninstall' option; got: %v", opts)
+	}
+}
+
+// TestRenderWelcome_ShowsStartupPhrase verifies the welcome screen renders the
+// BIP Agent startup phrase (design v2 §8 / spec R4) beneath the tagline.
+func TestRenderWelcome_ShowsStartupPhrase(t *testing.T) {
+	output := screens.RenderWelcome(0, "1.0.0", "", nil, true, false, 0, true)
+	if !strings.Contains(output, brand.StartupPhrase) {
+		t.Errorf("RenderWelcome() does not contain the BIP startup phrase; output: %q", output)
 	}
 }
 

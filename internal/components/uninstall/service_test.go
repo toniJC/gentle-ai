@@ -12,11 +12,189 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/internal/agents/codex"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
+	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 )
 
 type stubSnapshotter struct{}
+
+func TestBuildPlanSnapshotsPiManifestAndOwnedOverlay(t *testing.T) {
+	homeDir := t.TempDir()
+	svc, err := NewService(homeDir, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageChild := filepath.Join(homeDir, ".pi", "agent", "node_modules", "gentle-pi", "subagents", "package.md")
+	if err := os.MkdirAll(filepath.Dir(packageChild), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(packageChild, []byte("---\ntools: bash\n---\npackage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := communitytool.ReconcilePiCodeGraph(communitytool.PiCodeGraphOptions{HomeDir: homeDir, Selected: true, EffectiveMCPProbe: piCodeGraphProbeForServiceTest}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := svc.buildPlan([]model.AgentID{model.AgentPi}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := communitytool.PiCodeGraphPaths(homeDir, "")
+	for _, path := range paths {
+		if !slices.Contains(plan.backupTargets, path) {
+			t.Fatalf("backup targets = %v, missing Pi artifact %q", plan.backupTargets, path)
+		}
+	}
+}
+
+func TestExecutePlanCleansPiBeforeSharedMCPMutation(t *testing.T) {
+	home := t.TempDir()
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.snapshotter = stubSnapshotter{}
+	mcpPath := filepath.Join(home, ".pi", "agent", "mcp.json")
+	child := filepath.Join(home, ".pi", "agent", "subagents", "worker.md")
+	if err := os.MkdirAll(filepath.Dir(child), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(child, []byte("---\ntools: bash\n---\nwork\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := communitytool.ReconcilePiCodeGraph(communitytool.PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piCodeGraphProbeForServiceTest}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.executePlan(plan{operations: []operation{{path: mcpPath, apply: func(path string) (bool, bool, error) {
+		return true, false, os.WriteFile(path, []byte(`{"mcpServers":{"engram":{"command":"engram"}}}`), 0o600)
+	}}}}, []model.AgentID{model.AgentPi})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := string(mustReadServiceFile(t, mcpPath)); strings.Contains(body, `"codegraph"`) {
+		t.Fatalf("false drift preserved CodeGraph entry: %s", body)
+	}
+	if slices.ContainsFunc(result.ManualActions, func(action string) bool { return strings.Contains(action, "CodeGraph MCP drifted") }) {
+		t.Fatalf("manual actions = %v, want no false drift", result.ManualActions)
+	}
+}
+
+func mustReadServiceFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestExecutePlanPiUninstallPreservesPreexistingMarkedUserChildAndUserMCP(t *testing.T) {
+	homeDir := t.TempDir()
+	svc, err := NewService(homeDir, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	svc.snapshotter = stubSnapshotter{}
+	mcpPath := filepath.Join(homeDir, ".pi", "agent", "mcp.json")
+	childPath := filepath.Join(homeDir, ".pi", "agent", "subagents", "worker.md")
+	preexisting := "---\ntools: bash, mcp\n---\nuser instructions\n\n<!-- gentle-ai:pi-codegraph-tool -->\npreexisting tool guidance\n<!-- /gentle-ai:pi-codegraph -->\n\n<!-- gentle-ai:pi-codegraph-guidance -->\npreexisting lazy-init guidance\n<!-- /gentle-ai:pi-codegraph -->\n"
+	if err := os.MkdirAll(filepath.Dir(mcpPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mcpPath, []byte(`{"mcpServers":{"user":{"command":"user-server"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(childPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(preexisting), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := communitytool.ReconcilePiCodeGraph(communitytool.PiCodeGraphOptions{HomeDir: homeDir, Selected: true, EffectiveMCPProbe: piCodeGraphProbeForServiceTest}); err != nil {
+		t.Fatalf("ReconcilePiCodeGraph() error = %v", err)
+	}
+
+	result, err := svc.executePlan(plan{}, []model.AgentID{model.AgentPi})
+	if err != nil {
+		t.Fatalf("executePlan() error = %v", err)
+	}
+	if got, err := os.ReadFile(childPath); err != nil || string(got) != preexisting {
+		t.Fatalf("service uninstall child = %q, err = %v; want exact preexisting content", got, err)
+	}
+	if got, err := os.ReadFile(mcpPath); err != nil || !strings.Contains(string(got), "user-server") || strings.Contains(string(got), `"codegraph"`) {
+		t.Fatalf("service uninstall MCP = %q, err = %v", got, err)
+	}
+	if len(result.ManualActions) != 0 {
+		t.Fatalf("service uninstall manual actions = %v, want none", result.ManualActions)
+	}
+	if _, err := svc.executePlan(plan{}, []model.AgentID{model.AgentPi}); err != nil {
+		t.Fatalf("repeat service uninstall error = %v", err)
+	}
+}
+
+func TestExecutePlanPiUninstallPreservesDriftedChildAndGentlePiSource(t *testing.T) {
+	homeDir := t.TempDir()
+	svc, err := NewService(homeDir, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	svc.snapshotter = stubSnapshotter{}
+	childPath := filepath.Join(homeDir, ".pi", "agent", "subagents", "worker.md")
+	packageChild := filepath.Join(homeDir, ".pi", "agent", "node_modules", "gentle-pi", "subagents", "package.md")
+	packageBody := "---\ntools: bash\n---\npackage instructions\n"
+	if err := os.MkdirAll(filepath.Dir(childPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("---\ntools: bash\n---\nuser instructions\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(packageChild), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(packageChild, []byte(packageBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := communitytool.ReconcilePiCodeGraph(communitytool.PiCodeGraphOptions{HomeDir: homeDir, Selected: true, EffectiveMCPProbe: piCodeGraphProbeForServiceTest}); err != nil {
+		t.Fatalf("ReconcilePiCodeGraph() error = %v", err)
+	}
+	if err := os.WriteFile(childPath, append([]byte("user changed after provision\n"), []byte("keep this\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.executePlan(plan{}, []model.AgentID{model.AgentPi})
+	if err != nil {
+		t.Fatalf("executePlan() error = %v", err)
+	}
+	if got, err := os.ReadFile(childPath); err != nil || !strings.Contains(string(got), "keep this") {
+		t.Fatalf("drifted child was not preserved: %q, err = %v", got, err)
+	}
+	if got, err := os.ReadFile(packageChild); err != nil || string(got) != packageBody {
+		t.Fatalf("gentle-pi package child changed: %q, err = %v", got, err)
+	}
+	if !slices.ContainsFunc(result.ManualActions, func(action string) bool { return strings.Contains(action, "child drifted") }) {
+		t.Fatalf("manual actions = %v, want drift action", result.ManualActions)
+	}
+}
+
+func piCodeGraphProbeForServiceTest(string) (communitytool.PiCodeGraphMCPProbeResult, error) {
+	return communitytool.PiCodeGraphMCPProbeResult{
+		AdapterAvailable: true,
+		Initialized:      true,
+		Tools: []communitytool.PiCodeGraphMCPTool{{
+			Name: "codegraph_explore",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":       map[string]any{"type": "string"},
+					"maxFiles":    map[string]any{"type": "number"},
+					"projectPath": map[string]any{"type": "string"},
+				},
+				"required": []any{"query"},
+			},
+		}},
+	}, nil
+}
 
 func TestExpandVisualPolishUninstallComponents(t *testing.T) {
 	for _, trigger := range model.VisualPolishComponents() {
@@ -66,11 +244,11 @@ func TestPartialUninstallVisualPolishSelectionRemovesThemeLogoGroup(t *testing.T
 		t.Fatalf("WriteFile(logo) error = %v", err)
 	}
 
-	claudeThemePath := filepath.Join(homeDir, ".claude", "themes", "gentleman.json")
+	claudeThemePath := filepath.Join(homeDir, ".claude", "themes", "bip.json")
 	if err := os.MkdirAll(filepath.Dir(claudeThemePath), 0o755); err != nil {
 		t.Fatalf("MkdirAll(claude theme dir) error = %v", err)
 	}
-	if err := os.WriteFile(claudeThemePath, []byte(`{"name":"Gentleman"}`), 0o644); err != nil {
+	if err := os.WriteFile(claudeThemePath, []byte(`{"name":"BIP Agent"}`), 0o644); err != nil {
 		t.Fatalf("WriteFile(claude theme) error = %v", err)
 	}
 
@@ -138,7 +316,7 @@ func TestExecutePlanReportsManualCleanupForNonEmptyDirectory(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	statePath := filepath.Join(homeDir, ".gentle-ai", "state.json")
+	statePath := filepath.Join(homeDir, brand.DataDir, "state.json")
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
 		t.Fatalf("MkdirAll(state dir) error = %v", err)
 	}
@@ -161,6 +339,46 @@ func TestExecutePlanReportsManualCleanupForNonEmptyDirectory(t *testing.T) {
 	}
 	if !strings.Contains(result.ManualActions[0], nonEmptyDir) {
 		t.Fatalf("manual action should mention %q, got %q", nonEmptyDir, result.ManualActions[0])
+	}
+}
+
+// TestCompleteUninstallManualActionMentionsBrandCLIName verifies the
+// "remove the executable" manual action tells the user to look up the
+// currently-typed binary name, not the upstream literal.
+func TestCompleteUninstallManualActionMentionsBrandCLIName(t *testing.T) {
+	homeDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	svc, err := NewService(homeDir, workspaceDir, "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	svc.snapshotter = stubSnapshotter{}
+	svc.now = func() time.Time { return time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC) }
+
+	result, err := svc.CompleteUninstall()
+	if err != nil {
+		t.Fatalf("CompleteUninstall() error = %v", err)
+	}
+
+	want := "$(which " + brand.CLIName + ")"
+	found := false
+	for _, action := range result.ManualActions {
+		if strings.Contains(action, want) {
+			found = true
+			// The prose must use the BIP display name, not leak the upstream
+			// "gentle-ai" identity, and must stay consistent with the bip-ai
+			// executable the command targets.
+			if !strings.Contains(action, brand.DisplayName) {
+				t.Errorf("manual action should mention display name %q, got %q", brand.DisplayName, action)
+			}
+			if strings.Contains(action, "gentle-ai") {
+				t.Errorf("manual action must not leak upstream identity %q, got %q", "gentle-ai", action)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("ManualActions should contain a message with %q, got %v", want, result.ManualActions)
 	}
 }
 
@@ -529,7 +747,7 @@ func TestComponentOperationsSDD_OpenCodeRemovesManagedPluginSourcesAndModelVaria
 		t.Fatalf("WriteFile(%q) error = %v", thirdPartyPluginPath, err)
 	}
 
-	cacheDir := filepath.Join(homeDir, ".gentle-ai", "cache")
+	cacheDir := filepath.Join(homeDir, brand.DataDir, "cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll(cacheDir) error = %v", err)
 	}
@@ -586,7 +804,7 @@ func TestComponentOperationsSDD_OpenCodePreservesEmptyModelVariantsCacheDirector
 		t.Fatal("openCode adapter not found in registry")
 	}
 
-	cacheDir := filepath.Join(homeDir, ".gentle-ai", "cache")
+	cacheDir := filepath.Join(homeDir, brand.DataDir, "cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll(cacheDir) error = %v", err)
 	}
@@ -892,6 +1110,187 @@ func TestComponentOperationsSDD_ClaudeRemovesSkillRegistryHook(t *testing.T) {
 	}
 }
 
+func TestComponentOperationsSDD_ClaudeRemovesBothSkillRegistryHookVariants(t *testing.T) {
+	homeDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	svc, err := NewService(homeDir, workspaceDir, "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	adapter, ok := svc.registry.Get(model.AgentClaudeCode)
+	if !ok {
+		t.Fatal("claude adapter not found in registry")
+	}
+	settingsPath := adapter.SettingsPath(homeDir)
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulates a project synced first by upstream gentle-ai, then by bip-ai:
+	// both hook variants are present and must both be removed on uninstall,
+	// regardless of install order (R6 AC).
+	initial := `{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {"type": "command", "command": "gentle-ai skill-registry refresh --quiet --no-gitignore --cwd \"${CLAUDE_PROJECT_DIR:-$PWD}\" || true"},
+          {"type": "command", "command": "bip-ai skill-registry refresh --quiet --no-gitignore --cwd \"${CLAUDE_PROJECT_DIR:-$PWD}\" || true"},
+          {"type": "command", "command": "echo keep"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(settingsPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ops, _, err := svc.componentOperations(adapter, model.ComponentSDD)
+	if err != nil {
+		t.Fatalf("componentOperations() error = %v", err)
+	}
+	for _, op := range ops {
+		if op.typeID == opRewriteFile && op.path == settingsPath {
+			if _, _, err := op.apply(op.path); err != nil {
+				t.Fatalf("settings rewrite op.apply() error = %v", err)
+			}
+		}
+	}
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "skill-registry refresh") {
+		t.Fatalf("both legacy and bip-ai hooks should be removed:\n%s", text)
+	}
+	if !strings.Contains(text, "echo keep") {
+		t.Fatalf("unrelated hook should be preserved:\n%s", text)
+	}
+}
+
+func TestComponentOperationsSDD_CodexRemovesOnlyNewSkillRegistryHookVariant(t *testing.T) {
+	homeDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	svc, err := NewService(homeDir, workspaceDir, "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	adapter, ok := svc.registry.Get(model.AgentCodex)
+	if !ok {
+		t.Fatal("codex adapter not found in registry")
+	}
+	hooksPath := filepath.Join(adapter.GlobalConfigDir(homeDir), "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulates the common go-forward case: the project was only ever
+	// synced by bip-ai, so only the new hook variant is present (no
+	// legacy hook at all) and it must still be removed on uninstall.
+	initial := `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {"type": "command", "command": "bip-ai skill-registry refresh --quiet --no-gitignore --cwd \"$PWD\" || true"},
+          {"type": "command", "command": "echo keep"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(hooksPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ops, _, err := svc.componentOperations(adapter, model.ComponentSDD)
+	if err != nil {
+		t.Fatalf("componentOperations() error = %v", err)
+	}
+	for _, op := range ops {
+		if op.typeID == opRewriteFile && op.path == hooksPath {
+			if _, _, err := op.apply(op.path); err != nil {
+				t.Fatalf("Codex hooks rewrite op.apply() error = %v", err)
+			}
+		}
+	}
+	raw, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "skill-registry refresh") {
+		t.Fatalf("bip-ai hook should be removed:\n%s", text)
+	}
+	if !strings.Contains(text, "echo keep") {
+		t.Fatalf("unrelated hook should be preserved:\n%s", text)
+	}
+}
+
+func TestComponentOperationsSDD_ClaudeRemovesOnlyNewSkillRegistryHookVariant(t *testing.T) {
+	homeDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	svc, err := NewService(homeDir, workspaceDir, "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	adapter, ok := svc.registry.Get(model.AgentClaudeCode)
+	if !ok {
+		t.Fatal("claude adapter not found in registry")
+	}
+	settingsPath := adapter.SettingsPath(homeDir)
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulates the common go-forward case: the project was only ever
+	// synced by bip-ai, so only the new hook variant is present (no
+	// legacy hook at all) and it must still be removed on uninstall.
+	initial := `{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {"type": "command", "command": "bip-ai skill-registry refresh --quiet --no-gitignore --cwd \"${CLAUDE_PROJECT_DIR:-$PWD}\" || true"},
+          {"type": "command", "command": "echo keep"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(settingsPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ops, _, err := svc.componentOperations(adapter, model.ComponentSDD)
+	if err != nil {
+		t.Fatalf("componentOperations() error = %v", err)
+	}
+	for _, op := range ops {
+		if op.typeID == opRewriteFile && op.path == settingsPath {
+			if _, _, err := op.apply(op.path); err != nil {
+				t.Fatalf("settings rewrite op.apply() error = %v", err)
+			}
+		}
+	}
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "skill-registry refresh") {
+		t.Fatalf("bip-ai hook should be removed:\n%s", text)
+	}
+	if !strings.Contains(text, "echo keep") {
+		t.Fatalf("unrelated hook should be preserved:\n%s", text)
+	}
+}
+
 func TestComponentOperationsSDD_CodexRemovesSkillRegistryHook(t *testing.T) {
 	homeDir := t.TempDir()
 	workspaceDir := t.TempDir()
@@ -952,5 +1351,66 @@ func TestComponentOperationsSDD_CodexRemovesSkillRegistryHook(t *testing.T) {
 	}
 	if !strings.Contains(text, "echo keep") || !strings.Contains(text, "echo pre") {
 		t.Fatalf("unrelated hooks should be preserved:\n%s", text)
+	}
+}
+
+func TestComponentOperationsSDD_CodexRemovesBothSkillRegistryHookVariants(t *testing.T) {
+	homeDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	svc, err := NewService(homeDir, workspaceDir, "dev")
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	adapter, ok := svc.registry.Get(model.AgentCodex)
+	if !ok {
+		t.Fatal("codex adapter not found in registry")
+	}
+	hooksPath := filepath.Join(adapter.GlobalConfigDir(homeDir), "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulates a project synced first by upstream gentle-ai, then by
+	// bip-ai: both hook variants are present and must both be removed on
+	// uninstall, regardless of install order (R6 AC).
+	initial := `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {"type": "command", "command": "gentle-ai skill-registry refresh --quiet --no-gitignore --cwd \"$PWD\" || true"},
+          {"type": "command", "command": "bip-ai skill-registry refresh --quiet --no-gitignore --cwd \"$PWD\" || true"},
+          {"type": "command", "command": "echo keep"}
+        ]
+      }
+    ]
+  }
+}`
+	if err := os.WriteFile(hooksPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ops, _, err := svc.componentOperations(adapter, model.ComponentSDD)
+	if err != nil {
+		t.Fatalf("componentOperations() error = %v", err)
+	}
+	for _, op := range ops {
+		if op.typeID == opRewriteFile && op.path == hooksPath {
+			if _, _, err := op.apply(op.path); err != nil {
+				t.Fatalf("Codex hooks rewrite op.apply() error = %v", err)
+			}
+		}
+	}
+	raw, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "skill-registry refresh") {
+		t.Fatalf("both legacy and bip-ai hooks should be removed:\n%s", text)
+	}
+	if !strings.Contains(text, "echo keep") {
+		t.Fatalf("unrelated hook should be preserved:\n%s", text)
 	}
 }

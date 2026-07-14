@@ -18,10 +18,13 @@ import (
 	"github.com/gentleman-programming/gentle-ai/internal/agents/kimi"
 	"github.com/gentleman-programming/gentle-ai/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
+	"github.com/gentleman-programming/gentle-ai/internal/components/bipplan"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/internal/components/gga"
 	"github.com/gentleman-programming/gentle-ai/internal/components/mcp"
+	"github.com/gentleman-programming/gentle-ai/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/internal/components/opencodeplugin"
 	"github.com/gentleman-programming/gentle-ai/internal/components/permissions"
 	"github.com/gentleman-programming/gentle-ai/internal/components/persona"
@@ -45,19 +48,21 @@ type InstallResult struct {
 	Execution    pipeline.ExecutionResult
 	Verify       verify.Report
 	Dependencies system.DependencyReport
+	PiCodeGraph  *communitytool.PiCodeGraphResult
 	DryRun       bool
 }
 
 var (
-	osUserHomeDir        = os.UserHomeDir
-	osSetenv             = os.Setenv
-	osStat               = os.Stat
-	runCommand           = executeCommand
-	cmdLookPath          = exec.LookPath
-	streamCommandOutput  = true
-	goEnv                = defaultGoEnv
-	installCommunityTool = communitytool.Install
-	pathEnvEntries       = func(profile system.PlatformProfile) []string {
+	osUserHomeDir                = os.UserHomeDir
+	osSetenv                     = os.Setenv
+	osStat                       = os.Stat
+	runCommand                   = executeCommand
+	cmdLookPath                  = exec.LookPath
+	streamCommandOutput          = true
+	goEnv                        = defaultGoEnv
+	installCommunityTool         = communitytool.Install
+	installCommunityToolWithHome = communitytool.InstallWithHome
+	pathEnvEntries               = func(profile system.PlatformProfile) []string {
 		return splitPathForOS(os.Getenv("PATH"), profile.OS)
 	}
 	addUserPath         = system.AddToUserPath
@@ -175,6 +180,7 @@ func RunInstall(args []string, detection system.DetectionResult) (InstallResult,
 	if result.Execution.Err != nil {
 		return result, fmt.Errorf("execute install pipeline: %w", result.Execution.Err)
 	}
+	result.PiCodeGraph = runtime.state.piCodeGraph
 
 	result.Verify = runPostApplyVerification(postApplyVerificationInput{
 		HomeDir:      homeDir,
@@ -203,6 +209,8 @@ func RunInstall(args []string, detection system.DetectionResult) (InstallResult,
 	claudePhaseState := claudePhaseAssignmentsToState(input.Selection.ClaudePhaseAssignments)
 	newState := state.InstallState{
 		InstalledAgents:             agentIDs,
+		CommunityTools:              communityToolIDsToStrings(input.Selection.CommunityTools),
+		CommunityToolsConfigured:    true,
 		ClaudeModelAssignments:      claudeLegacyAssignmentsForState(input.Selection.ClaudeModelAssignments, claudePhaseState),
 		ClaudePhaseAssignments:      claudePhaseState,
 		KiroModelAssignments:        kiroAliasesToStrings(input.Selection.KiroModelAssignments),
@@ -213,20 +221,22 @@ func RunInstall(args []string, detection system.DetectionResult) (InstallResult,
 		ModelAssignments:            modelAssignmentsToState(input.Selection.ModelAssignments),
 		Persona:                     string(input.Selection.Persona),
 	}
+	newState.SetSelection(input.Selection)
 	if len(flags.Agents) > 0 {
-		merged, ok := mergeExplicitAgentInstallState(homeDir, newState, agentIDs)
+		merged, ok := mergeExplicitAgentInstallState(homeDir, newState, agentIDs, flags)
 		if !ok {
 			return result, nil
 		}
 		newState = merged
 	}
-	// Non-fatal: a state write failure must not break an otherwise successful install.
-	_ = state.Write(homeDir, newState)
+	if err := state.Write(homeDir, newState); err != nil {
+		return result, fmt.Errorf("persist install state: %w", err)
+	}
 
 	return result, nil
 }
 
-func mergeExplicitAgentInstallState(homeDir string, newState state.InstallState, agentIDs []string) (state.InstallState, bool) {
+func mergeExplicitAgentInstallState(homeDir string, newState state.InstallState, agentIDs []string, flags InstallFlags) (state.InstallState, bool) {
 	existing, readErr := state.Read(homeDir)
 	if readErr != nil {
 		if errors.Is(readErr, os.ErrNotExist) {
@@ -261,7 +271,21 @@ func mergeExplicitAgentInstallState(homeDir string, newState state.InstallState,
 	if newState.CodexPhaseModelAssignments != nil {
 		merged.CodexPhaseModelAssignments = newState.CodexPhaseModelAssignments
 	}
-	if merged.Persona == "" && newState.Persona != "" {
+	if merged.SelectionConfigured {
+		if len(flags.Components) > 0 {
+			merged.Components = newState.Components
+		}
+		if len(flags.Skills) > 0 {
+			merged.Skills = newState.Skills
+		}
+		if flags.Preset != "" {
+			merged.Preset = newState.Preset
+		}
+		if flags.SDDMode != "" {
+			merged.SDDMode = newState.SDDMode
+		}
+	}
+	if flags.Persona != "" || merged.Persona == "" {
 		merged.Persona = newState.Persona
 	}
 	return merged, true
@@ -442,7 +466,8 @@ type installRuntime struct {
 }
 
 type runtimeState struct {
-	manifest backup.Manifest
+	manifest    backup.Manifest
+	piCodeGraph *communitytool.PiCodeGraphResult
 
 	// engramVersionResolved, engramVersion, and engramVersionErr cache the
 	// single `engram version` invocation performed by componentApplyStep.Run
@@ -455,7 +480,7 @@ type runtimeState struct {
 }
 
 func newInstallRuntime(homeDir string, scope InstallScope, channel InstallChannel, selection model.Selection, resolved planner.ResolvedPlan, profile system.PlatformProfile) (*installRuntime, error) {
-	backupRoot := filepath.Join(homeDir, ".gentle-ai", "backups")
+	backupRoot := filepath.Join(homeDir, brand.DataDir, "backups")
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
 		return nil, fmt.Errorf("create backup root directory %q: %w", backupRoot, err)
 	}
@@ -516,7 +541,7 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 	}
 
 	for _, tool := range r.selection.CommunityTools {
-		apply = append(apply, communityToolInstallStep{id: "community-tool:" + string(tool), tool: tool, workspaceDir: r.workspaceDir})
+		apply = append(apply, communityToolInstallStep{id: "community-tool:" + string(tool), tool: tool, workspaceDir: r.workspaceDir, homeDir: r.homeDir, state: r.state})
 	}
 
 	for _, component := range r.resolved.OrderedComponents {
@@ -533,8 +558,42 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 			state:        r.state,
 		})
 	}
+	if containsAgent(r.resolved.Agents, model.AgentPi) {
+		selected := r.selection.HasCommunityTool(model.CommunityToolCodeGraph)
+		stepID := "community-tool:pi-codegraph-reconcile"
+		if !selected {
+			stepID = "community-tool:pi-codegraph-deselect"
+		}
+		apply = append(apply, piCodeGraphReconcileStep{id: stepID, homeDir: r.homeDir, workspaceDir: r.workspaceDir, selected: selected, state: r.state})
+	}
 
 	return pipeline.StagePlan{Prepare: prepare, Apply: apply}
+}
+
+type piCodeGraphReconcileStep struct {
+	id, homeDir, workspaceDir string
+	selected                  bool
+	state                     *runtimeState
+}
+
+var reconcilePiCodeGraph = communitytool.ReconcilePiCodeGraph
+
+func (s piCodeGraphReconcileStep) ID() string { return s.id }
+func (s piCodeGraphReconcileStep) Run() error {
+	result, err := reconcilePiCodeGraph(communitytool.PiCodeGraphOptions{HomeDir: s.homeDir, WorkspaceDir: s.workspaceDir, Selected: s.selected})
+	result, err = communitytool.PreservePiCodeGraphPending(result, err)
+	if err == nil && s.state != nil {
+		s.state.piCodeGraph = &result
+	}
+	return err
+}
+
+// Rollback removes only the manifest-owned Pi CodeGraph artifacts created by
+// this late pipeline step. This covers overlays discovered after package
+// installation, which cannot be part of the pre-install static snapshot.
+func (s piCodeGraphReconcileStep) Rollback() error {
+	_, err := communitytool.UninstallPiCodeGraph(s.homeDir)
+	return err
 }
 
 type prepareBackupStep struct {
@@ -719,14 +778,19 @@ type communityToolInstallStep struct {
 	id           string
 	tool         model.CommunityToolID
 	workspaceDir string
+	homeDir      string
+	state        *runtimeState
 }
 
 func (s communityToolInstallStep) ID() string { return s.id }
 
 func (s communityToolInstallStep) Run() error {
-	_, err := installCommunityTool(s.tool, s.workspaceDir, communitytool.RunnerFunc(runCommand))
+	result, err := installCommunityToolWithHome(s.tool, s.workspaceDir, s.homeDir, communitytool.RunnerFunc(runCommand), communitytool.DetectorFunc(cmdLookPath))
 	if err != nil {
 		return fmt.Errorf("install community tool %q: %w", s.tool, err)
+	}
+	if result.PiCodeGraph != nil && s.state != nil {
+		s.state.piCodeGraph = result.PiCodeGraph
 	}
 	return nil
 }
@@ -1044,6 +1108,13 @@ func (s componentApplyStep) Run() error {
 		return nil
 	case model.ComponentSkills:
 		skillIDs := selectedSkillIDs(s.selection)
+		// Ownership guard (design Rev 2 D8, judgment-day A-007): when
+		// ComponentBIPPlan is also selected, it owns writing the 14
+		// bip-plan-* skills exclusively. Filter them out here so both
+		// components never write the same skill files.
+		if s.selection.HasComponent(model.ComponentBIPPlan) {
+			skillIDs = filterOutBIPPlanSkills(skillIDs)
+		}
 		if len(skillIDs) == 0 {
 			return nil
 		}
@@ -1051,6 +1122,14 @@ func (s componentApplyStep) Run() error {
 			targetDir := componentInjectionDirScoped(s.homeDir, s.workspaceDir, s.scope, adapter)
 			if _, err := skills.Inject(targetDir, adapter, skillIDs); err != nil {
 				return fmt.Errorf("inject skills for %q: %w", adapter.Agent(), err)
+			}
+		}
+		return nil
+	case model.ComponentBIPPlan:
+		for _, adapter := range adapters {
+			targetDir := componentInjectionDirScoped(s.homeDir, s.workspaceDir, s.scope, adapter)
+			if _, err := bipplan.Inject(targetDir, adapter); err != nil {
+				return fmt.Errorf("inject bip-plan for %q: %w", adapter.Agent(), err)
 			}
 		}
 		return nil
@@ -1164,7 +1243,7 @@ func windowsGoCandidates() []string {
 // It is used by both the CLI and TUI paths.
 // scope controls where agent config files are written (ScopeGlobal writes to homeDir, ScopeWorkspace writes to cwd).
 func BuildRealStagePlan(homeDir string, scope InstallScope, selection model.Selection, resolved planner.ResolvedPlan, profile system.PlatformProfile) (pipeline.StagePlan, error) {
-	backupRoot := filepath.Join(homeDir, ".gentle-ai", "backups")
+	backupRoot := filepath.Join(homeDir, brand.DataDir, "backups")
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
 		return pipeline.StagePlan{}, fmt.Errorf("create backup root directory %q: %w", backupRoot, err)
 	}
@@ -1180,6 +1259,30 @@ func BuildRealStagePlan(homeDir string, scope InstallScope, selection model.Sele
 	}
 
 	return runtime.stagePlan(), nil
+}
+
+// ExecuteTUIInstall runs the same install runtime as the CLI and carries
+// non-fatal Pi CodeGraph manual actions into the TUI completion result.
+func ExecuteTUIInstall(homeDir string, selection model.Selection, resolved planner.ResolvedPlan, profile system.PlatformProfile, onProgress pipeline.ProgressFunc) pipeline.ExecutionResult {
+	runtime, err := newInstallRuntime(homeDir, ScopeGlobal, ChannelStable, selection, resolved, profile)
+	if err != nil {
+		return pipeline.ExecutionResult{Err: err}
+	}
+	orchestrator := pipeline.NewOrchestrator(pipeline.DefaultRollbackPolicy(), pipeline.WithFailurePolicy(pipeline.ContinueOnError), pipeline.WithProgressFunc(onProgress))
+	result := orchestrator.Execute(runtime.stagePlan())
+	if runtime.state.piCodeGraph != nil {
+		result.ManualActions = append(result.ManualActions, runtime.state.piCodeGraph.ManualActions...)
+	}
+	return result
+}
+
+// RenderInstallManualActions renders non-fatal completion actions after the
+// normal verification report so CLI users receive the same drift guidance.
+func RenderInstallManualActions(result InstallResult) string {
+	if result.PiCodeGraph == nil || len(result.PiCodeGraph.ManualActions) == 0 {
+		return ""
+	}
+	return "\nManual actions required:\n- " + strings.Join(result.PiCodeGraph.ManualActions, "\n- ") + "\n"
 }
 
 // ResolveInstallProfile returns the platform profile from detection, defaulting to darwin/brew.
@@ -1286,12 +1389,42 @@ func selectedSkillIDs(selection model.Selection) []model.SkillID {
 	return skills.SkillsForPreset(selection.Preset)
 }
 
+// filterOutBIPPlanSkills removes bip-plan-* skill IDs from skillIDs. Used by
+// the ComponentSkills ownership guard (design Rev 2 D8) so those skills are
+// written exactly once, by the ComponentBIPPlan component, when both are
+// selected together.
+func filterOutBIPPlanSkills(skillIDs []model.SkillID) []model.SkillID {
+	bipPlanIDs := skills.BIPPlanSkillIDs()
+	isBIPPlan := make(map[model.SkillID]bool, len(bipPlanIDs))
+	for _, id := range bipPlanIDs {
+		isBIPPlan[id] = true
+	}
+
+	filtered := make([]model.SkillID, 0, len(skillIDs))
+	for _, id := range skillIDs {
+		if !isBIPPlan[id] {
+			filtered = append(filtered, id)
+		}
+	}
+	return filtered
+}
+
 func backupTargets(homeDir, workspaceDir string, scope InstallScope, selection model.Selection, resolved planner.ResolvedPlan) []string {
 	paths := map[string]struct{}{}
 	adapters := resolveAdapters(resolved.Agents)
 
 	for _, component := range resolved.OrderedComponents {
 		for _, path := range componentPathsWithWorkspaceScoped(homeDir, workspaceDir, scope, selection, adapters, component) {
+			paths[path] = struct{}{}
+		}
+	}
+	if containsAgent(resolved.Agents, model.AgentPi) {
+		for _, path := range communitytool.PiCodeGraphPaths(homeDir, workspaceDir) {
+			paths[path] = struct{}{}
+		}
+	}
+	if selection.HasCommunityTool(model.CommunityToolCodeGraph) {
+		for _, path := range communitytool.CodeGraphManagedPaths(homeDir) {
 			paths[path] = struct{}{}
 		}
 	}
@@ -1364,7 +1497,7 @@ func componentPathsWithWorkspaceScoped(homeDir, workspaceDir string, scope Insta
 			}
 			if adapter.Agent() == model.AgentOpenCode {
 				if p := adapter.SettingsPath(targetDir); p != "" {
-					paths = append(paths, p)
+					paths = append(paths, p, opencodedefault.OwnershipPath(p))
 				}
 				paths = append(paths, openCodeSDDPluginPaths(targetDir)...)
 				// Shared prompt files in the selected OpenCode config scope — back these up
@@ -1410,6 +1543,26 @@ func componentPathsWithWorkspaceScoped(homeDir, workspaceDir string, scope Insta
 				if skills.IsSDDSkill(skillID) {
 					continue
 				}
+				path := skills.SkillPathForAgent(targetDir, adapter, skillID)
+				if path != "" {
+					paths = append(paths, path)
+				}
+			}
+		case model.ComponentBIPPlan:
+			// Mirror ComponentSkills so re-injected bip-plan skills are covered
+			// by the pre-sync backup snapshot. Without this, syncBackupTargets
+			// returns no paths for bip-plan and a user-edited bip-plan skill
+			// could be overwritten by sync with no rollback available.
+			//
+			// bip-plan is opt-in: sync only re-applies it for adapters that
+			// already have the skills installed (see componentSyncStep /
+			// bipPlanInstalledForAdapter). The path list MUST mirror that gate,
+			// otherwise post-sync verification would demand files sync never
+			// writes for adapters that never opted in.
+			if !bipPlanInstalledForAdapter(homeDir, adapter) {
+				continue
+			}
+			for _, skillID := range skills.BIPPlanSkillIDs() {
 				path := skills.SkillPathForAgent(targetDir, adapter, skillID)
 				if path != "" {
 					paths = append(paths, path)
@@ -1470,7 +1623,7 @@ func componentPathsWithWorkspaceScoped(homeDir, workspaceDir string, scope Insta
 			}
 		case model.ComponentClaudeTheme:
 			if adapter.Agent() == model.AgentClaudeCode {
-				paths = append(paths, filepath.Join(homeDir, ".claude", "themes", "gentleman.json"))
+				paths = append(paths, filepath.Join(homeDir, ".claude", "themes", "bip.json"))
 			}
 		case model.ComponentOpenCodeGentleLogo:
 			paths = append(paths,
@@ -1521,15 +1674,18 @@ func shouldInjectCodeGraphGuidanceForSDD(homeDir string, selected []model.Commun
 			return true
 		}
 	}
-	detector := communitytool.DetectorFunc(cmdLookPath)
-	if communitytool.HasConfiguredCodeGraph(homeDir, detector) {
-		return true
+	return false
+}
+
+func communityToolIDsToStrings(tools []model.CommunityToolID) []string {
+	if tools == nil {
+		return nil
 	}
-	if !communitytool.HasLegacyCodeGraphGuidance(homeDir) {
-		return false
+	result := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		result = append(result, string(tool))
 	}
-	_, err := cmdLookPath("codegraph")
-	return err == nil
+	return result
 }
 
 type openClawWorkspaceConfig struct {

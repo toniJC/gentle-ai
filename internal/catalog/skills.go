@@ -35,6 +35,22 @@ var mvpSkills = []Skill{
 	{ID: model.SkillCognitiveDoc, Name: "cognitive-doc-design", Category: "workflow", Priority: "p0"},
 	{ID: model.SkillCommentWriter, Name: "comment-writer", Category: "workflow", Priority: "p0"},
 	{ID: model.SkillWorkUnitCommits, Name: "work-unit-commits", Category: "workflow", Priority: "p0"},
+	// BIP Blueprint planning-layer skills (opt-in only; NOT in any preset —
+	// listed here so CLI `--skills bip-plan-*` is accepted by normalizeSkills).
+	{ID: model.SkillBIPPlanOnboard, Name: "bip-plan-onboard", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanBrief, Name: "bip-plan-brief", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanPRFAQ, Name: "bip-plan-prfaq", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanResearchMarket, Name: "bip-plan-research-market", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanResearchDomain, Name: "bip-plan-research-domain", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanResearchTechnical, Name: "bip-plan-research-technical", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanPRDCreate, Name: "bip-plan-prd-create", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanPRDEdit, Name: "bip-plan-prd-edit", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanPRDValidate, Name: "bip-plan-prd-validate", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanUXFlows, Name: "bip-plan-ux-flows", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanUXJourneys, Name: "bip-plan-ux-journeys", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanUXValidate, Name: "bip-plan-ux-validate", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanEpicsStories, Name: "bip-plan-epics-stories", Category: "bip-plan", Priority: "p2"},
+	{ID: model.SkillBIPPlanIntake, Name: "bip-plan-intake", Category: "bip-plan", Priority: "p2"},
 }
 
 func MVPSkills() []Skill {

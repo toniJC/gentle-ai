@@ -1,19 +1,27 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/gentleman-programming/gentle-ai/internal/agents"
+	opencodeagent "github.com/gentleman-programming/gentle-ai/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
+	"github.com/gentleman-programming/gentle-ai/internal/components/bipplan"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/components/engram"
+	"github.com/gentleman-programming/gentle-ai/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/internal/components/gga"
 	"github.com/gentleman-programming/gentle-ai/internal/components/mcp"
 	"github.com/gentleman-programming/gentle-ai/internal/components/permissions"
@@ -45,6 +53,11 @@ type SyncFlags struct {
 	// --profile and --profile-phase flags before parsing into model.Profile.
 	rawProfiles      []string
 	rawProfilePhases []string
+	skillsSet        bool
+	sddModeSet       bool
+	strictTDDSet     bool
+	permissionsSet   bool
+	themeSet         bool
 }
 
 // SyncResult holds the outcome of a sync execution.
@@ -60,8 +73,7 @@ type SyncResult struct {
 	// were already current (idempotent re-sync).
 	NoOp bool
 	// FilesChanged is the number of deduplicated managed file paths
-	// processed during this sync. A file is counted when at least one
-	// component reports it as part of its injection result.
+	// whose persisted content or existence changed during this sync.
 	// Zero means all assets were already current.
 	FilesChanged int
 	// ChangedFiles lists deduplicated absolute paths of managed files
@@ -92,6 +104,20 @@ func ParseSyncFlags(args []string) (SyncFlags, error) {
 	if err := fs.Parse(args); err != nil {
 		return SyncFlags{}, err
 	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "skill", "skills":
+			opts.skillsSet = true
+		case "sdd-mode":
+			opts.sddModeSet = true
+		case "strict-tdd":
+			opts.strictTDDSet = true
+		case "include-permissions":
+			opts.permissionsSet = true
+		case "include-theme":
+			opts.themeSet = true
+		}
+	})
 
 	if fs.NArg() > 0 {
 		return SyncFlags{}, fmt.Errorf("unexpected sync argument %q", fs.Arg(0))
@@ -250,22 +276,9 @@ func parseProfilePhaseFlag(raw string) (name, phase string, assignment model.Mod
 // parseModelSpec parses a "provider/model" or "provider:model" string into a
 // ModelAssignment. Returns an error if the spec is empty or has no separator.
 func parseModelSpec(spec string) (model.ModelAssignment, error) {
-	// Try slash separator first (common CLI format: anthropic/claude-haiku-3-5),
-	// then colon (opencode internal format: anthropic:claude-haiku-3-5).
-	sep := -1
-	for i, c := range spec {
-		if c == '/' || c == ':' {
-			sep = i
-			break
-		}
-	}
-	if sep <= 0 {
+	providerID, modelID, ok := model.SplitModelSpec(spec)
+	if !ok {
 		return model.ModelAssignment{}, fmt.Errorf("invalid model spec %q: expected provider/model or provider:model", spec)
-	}
-	providerID := spec[:sep]
-	modelID := spec[sep+1:]
-	if providerID == "" || modelID == "" {
-		return model.ModelAssignment{}, fmt.Errorf("invalid model spec %q: provider and model must both be non-empty", spec)
 	}
 	return model.ModelAssignment{ProviderID: providerID, ModelID: modelID}, nil
 }
@@ -297,6 +310,9 @@ func BuildSyncSelection(flags SyncFlags, agentIDs []model.AgentID) model.Selecti
 		model.ComponentContext7,
 		model.ComponentGGA,
 		model.ComponentSkills,
+		// BIP Blueprint is opt-in: the sync step only re-applies it for agents
+		// that already have bip-plan skills installed (see componentSyncStep).
+		model.ComponentBIPPlan,
 	}
 
 	if flags.IncludePermissions {
@@ -330,10 +346,46 @@ func BuildSyncSelection(flags SyncFlags, agentIDs []model.AgentID) model.Selecti
 	}
 }
 
+func RestorePersistedSelection(selection *model.Selection, persisted state.InstallState, flags SyncFlags) {
+	if !persisted.SelectionConfigured {
+		return
+	}
+	explicit := *selection
+	persisted.RestoreSelection(selection)
+	if flags.skillsSet {
+		selection.Skills = explicit.Skills
+		setSelectionComponent(selection, model.ComponentSkills, true, true)
+	}
+	if flags.sddModeSet {
+		selection.SDDMode = explicit.SDDMode
+	}
+	if flags.strictTDDSet {
+		selection.StrictTDD = explicit.StrictTDD
+	}
+	setSelectionComponent(selection, model.ComponentPermission, flags.permissionsSet, flags.IncludePermissions)
+	setSelectionComponent(selection, model.ComponentTheme, flags.themeSet, flags.IncludeTheme)
+}
+
+func setSelectionComponent(selection *model.Selection, component model.ComponentID, configured, included bool) {
+	if !configured {
+		return
+	}
+	filtered := selection.Components[:0]
+	for _, current := range selection.Components {
+		if current != component {
+			filtered = append(filtered, current)
+		}
+	}
+	selection.Components = filtered
+	if included {
+		selection.Components = append(selection.Components, component)
+	}
+}
+
 // DiscoverAgents returns the agent IDs to sync.
 //
 // Discovery order:
-//  1. Persisted state (~/.gentle-ai/state.json) — written at install time.
+//  1. Persisted state (~/.bip-ai/state.json) — written at install time.
 //     When present and non-empty, only the agents the user explicitly installed
 //     are returned. This prevents sync from injecting into every IDE config dir
 //     that happens to exist on the system (issue #107).
@@ -382,11 +434,12 @@ type syncRuntime struct {
 	agentIDs     []model.AgentID
 	backupRoot   string
 	state        *runtimeState
-	changedFiles []string // accumulates absolute paths of files that actually changed
+	managedPaths []string
+	changedFiles []string // accumulates candidate paths reported by component injectors
 }
 
 func newSyncRuntime(homeDir string, selection model.Selection) (*syncRuntime, error) {
-	backupRoot := filepath.Join(homeDir, ".gentle-ai", "backups")
+	backupRoot := filepath.Join(homeDir, brand.DataDir, "backups")
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
 		return nil, fmt.Errorf("create backup root directory %q: %w", backupRoot, err)
 	}
@@ -407,6 +460,7 @@ func newSyncRuntime(homeDir string, selection model.Selection) (*syncRuntime, er
 func (r *syncRuntime) stagePlan() pipeline.StagePlan {
 	adapters := resolveAdapters(r.agentIDs)
 	targets := syncBackupTargets(r.homeDir, r.workspaceDir, r.selection, adapters)
+	r.managedPaths = targets
 
 	prepare := []pipeline.Step{
 		prepareBackupStep{
@@ -438,22 +492,17 @@ func (r *syncRuntime) stagePlan() pipeline.StagePlan {
 		})
 	}
 
-	if shouldHandleCodeGraphGuidance(r.homeDir) {
-		apply = append(apply, codeGraphGuidanceSyncStep{
+	if r.selection.HasCommunityTool(model.CommunityToolCodeGraph) {
+		apply = append(apply, &codeGraphGuidanceSyncStep{
 			id:           "sync:community-tool:codegraph-guidance",
 			homeDir:      r.homeDir,
+			runner:       codeGraphHomeRunner{homeDir: r.homeDir},
 			changedFiles: &r.changedFiles,
 		})
+		apply = append(apply, piCodeGraphSyncStep{id: "sync:community-tool:pi-codegraph", homeDir: r.homeDir, workspaceDir: r.workspaceDir, changedFiles: &r.changedFiles})
 	}
 
 	return pipeline.StagePlan{Prepare: prepare, Apply: apply}
-}
-
-// shouldHandleCodeGraphGuidance gates both managed CodeGraph guidance refresh
-// and cleanup of legacy guidance blocks left by older installers.
-func shouldHandleCodeGraphGuidance(homeDir string) bool {
-	return communitytool.HasConfiguredCodeGraph(homeDir, communitytool.DetectorFunc(cmdLookPath)) ||
-		communitytool.HasLegacyCodeGraphGuidance(homeDir)
 }
 
 // syncBackupTargets returns the file paths that need to be backed up
@@ -467,10 +516,13 @@ func syncBackupTargets(homeDir, workspaceDir string, selection model.Selection, 
 			paths[path] = struct{}{}
 		}
 	}
-	if shouldHandleCodeGraphGuidance(homeDir) {
-		for _, path := range communitytool.CodeGraphGuidancePaths(homeDir) {
+	if selection.HasCommunityTool(model.CommunityToolCodeGraph) {
+		for _, path := range communitytool.CodeGraphManagedPaths(homeDir) {
 			paths[path] = struct{}{}
 		}
+	}
+	for _, path := range communitytool.PiCodeGraphPaths(homeDir, workspaceDir) {
+		paths[path] = struct{}{}
 	}
 
 	targets := make([]string, 0, len(paths))
@@ -564,10 +616,9 @@ func managedOutputStyleFile(persona model.PersonaID) string {
 // Unlike componentApplyStep, it ONLY calls inject functions —
 // no binary install, no engram setup, no persona injection.
 //
-// changedFiles is a shared slice pointer. Each step appends the file
-// paths from its InjectionResult.Files when InjectionResult.Changed
-// is true. Paths may contain duplicates across components; the caller
-// (RunSync) deduplicates before exposing them via SyncResult.
+// changedFiles is a shared slice pointer. Each step appends candidate paths
+// from its aggregate InjectionResult when any file changed. RunSync compares
+// candidates with pre-sync snapshots before exposing persisted changes.
 type componentSyncStep struct {
 	id           string
 	component    model.ComponentID
@@ -581,14 +632,57 @@ type componentSyncStep struct {
 type codeGraphGuidanceSyncStep struct {
 	id           string
 	homeDir      string
+	runner       communitytool.Runner
 	changedFiles *[]string
+	before       map[string]syncFileSnapshot
 }
 
-func (s codeGraphGuidanceSyncStep) ID() string {
+type piCodeGraphSyncStep struct {
+	id, homeDir, workspaceDir string
+	changedFiles              *[]string
+}
+
+var refreshPiCodeGraphIfConfigured = communitytool.RefreshPiCodeGraphIfConfigured
+
+func (s piCodeGraphSyncStep) ID() string { return s.id }
+func (s piCodeGraphSyncStep) Run() error {
+	result, configured, err := refreshPiCodeGraphIfConfigured(s.homeDir, s.workspaceDir)
+	if err != nil {
+		return fmt.Errorf("sync Pi CodeGraph: %w", err)
+	}
+	if configured && result.Changed && s.changedFiles != nil {
+		*s.changedFiles = append(*s.changedFiles, result.Files...)
+	}
+	return nil
+}
+
+func (s *codeGraphGuidanceSyncStep) ID() string {
 	return s.id
 }
 
-func (s codeGraphGuidanceSyncStep) Run() error {
+func (s *codeGraphGuidanceSyncStep) Run() (runErr error) {
+	before, err := snapshotSyncFiles(communitytool.CodeGraphManagedPaths(s.homeDir))
+	if err != nil {
+		return err
+	}
+	s.before = before
+	defer func() {
+		if runErr != nil {
+			runErr = errors.Join(runErr, restoreSyncFiles(s.before))
+		}
+	}()
+
+	status := communitytool.DetectStatus(model.CommunityToolCodeGraph, s.homeDir, communitytool.DetectorFunc(cmdLookPath))
+	if status.CLI == communitytool.AvailabilityAvailable && communitytool.NeedsOpenCodeCodeGraphReconcile(s.homeDir) {
+		reconciled, err := communitytool.ReconcileOpenCodeCodeGraph(s.homeDir, s.runner)
+		if err != nil {
+			return fmt.Errorf("sync OpenCode CodeGraph wiring: %w", err)
+		}
+		if s.changedFiles != nil && reconciled.Changed {
+			*s.changedFiles = append(*s.changedFiles, reconciled.Files...)
+		}
+	}
+
 	res, configured, err := communitytool.RefreshCodeGraphGuidanceIfConfigured(s.homeDir, communitytool.DetectorFunc(cmdLookPath))
 	if err != nil {
 		return fmt.Errorf("sync CodeGraph guidance: %w", err)
@@ -603,6 +697,54 @@ func (s codeGraphGuidanceSyncStep) Run() error {
 		*s.changedFiles = append(*s.changedFiles, res.Files...)
 	}
 	return nil
+}
+
+func (s *codeGraphGuidanceSyncStep) Rollback() error {
+	return restoreSyncFiles(s.before)
+}
+
+type codeGraphHomeRunner struct {
+	homeDir string
+}
+
+func (r codeGraphHomeRunner) Run(name string, args ...string) error {
+	command := exec.Command(name, args...)
+	actualHome, _ := os.UserHomeDir()
+	if filepath.Clean(r.homeDir) != filepath.Clean(actualHome) {
+		command.Env = overrideCommandEnvironment(os.Environ(), map[string]string{
+			"HOME":            r.homeDir,
+			"XDG_CONFIG_HOME": codeGraphConfigHome(r.homeDir),
+		})
+	}
+	output, err := command.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message != "" {
+			return fmt.Errorf("%w: %s", err, message)
+		}
+	}
+	return err
+}
+
+func codeGraphConfigHome(homeDir string) string {
+	return filepath.Dir(opencodeagent.ConfigPath(homeDir))
+}
+
+func overrideCommandEnvironment(environment []string, overrides map[string]string) []string {
+	result := make([]string, 0, len(environment)+len(overrides))
+	for _, entry := range environment {
+		key, _, found := strings.Cut(entry, "=")
+		if found {
+			if _, overridden := overrides[key]; overridden {
+				continue
+			}
+		}
+		result = append(result, entry)
+	}
+	for key, value := range overrides {
+		result = append(result, key+"="+value)
+	}
+	return result
 }
 
 func (s componentSyncStep) ID() string {
@@ -696,7 +838,7 @@ func (s componentSyncStep) Run() error {
 				StrictTDD:                          s.selection.StrictTDD,
 				PreserveOpenCodeOrchestratorPrompt: profileStrategy == model.SDDProfileStrategyExternalSingleActive,
 				Profiles:                           profiles,
-				CodeGraphGuidanceMarkdown:          codeGraphGuidanceMarkdownForSDD(s.homeDir, nil),
+				CodeGraphGuidanceMarkdown:          codeGraphGuidanceMarkdownForSDD(s.homeDir, s.selection.CommunityTools),
 			}
 			res, err := sdd.Inject(targetDir, adapter, sddMode, opts)
 			if err != nil {
@@ -715,6 +857,23 @@ func (s componentSyncStep) Run() error {
 			res, err := skills.Inject(s.homeDir, adapter, skillIDs)
 			if err != nil {
 				return fmt.Errorf("sync skills for %q: %w", adapter.Agent(), err)
+			}
+			s.countChanged(boolToInt(res.Changed), res.Files...)
+		}
+		return nil
+
+	case model.ComponentBIPPlan:
+		// Opt-in: only re-sync bip-plan skills for adapters that already have
+		// them installed (judgment-day B-006 — "installed component re-synced").
+		// A sync must NOT force-install the opt-in planning layer for users who
+		// never selected it (preserves the B-005 opt-in contract).
+		for _, adapter := range adapters {
+			if !bipPlanInstalledForAdapter(s.homeDir, adapter) {
+				continue
+			}
+			res, err := bipplan.Inject(s.homeDir, adapter)
+			if err != nil {
+				return fmt.Errorf("sync bip-plan for %q: %w", adapter.Agent(), err)
 			}
 			s.countChanged(boolToInt(res.Changed), res.Files...)
 		}
@@ -792,7 +951,28 @@ func (s componentSyncStep) Run() error {
 	}
 }
 
-// countChanged records the file paths that were actually changed (nil-safe).
+// bipPlanInstalledForAdapter reports whether the opt-in BIP Blueprint planning
+// skills are already installed for the given adapter, i.e. at least one
+// bip-plan-* skill directory exists under the adapter's skills dir. Sync uses
+// this to re-apply bip-plan ONLY for users who previously opted in, never to
+// force-install it (judgment-day B-005/B-006).
+func bipPlanInstalledForAdapter(homeDir string, adapter agents.Adapter) bool {
+	if !adapter.SupportsSkills() {
+		return false
+	}
+	skillDir := adapter.SkillsDir(homeDir)
+	if skillDir == "" {
+		return false
+	}
+	for _, id := range skills.BIPPlanSkillIDs() {
+		if _, err := os.Stat(filepath.Join(skillDir, string(id))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// countChanged records candidate changed paths from an aggregate injector result.
 func (s componentSyncStep) countChanged(n int, files ...string) {
 	if s.changedFiles != nil && n > 0 {
 		*s.changedFiles = append(*s.changedFiles, files...)
@@ -816,6 +996,178 @@ func dedupPaths(paths []string) []string {
 		}
 	}
 	return out
+}
+
+type syncFileSnapshot struct {
+	exists       bool
+	data         []byte
+	mode         os.FileMode
+	symlink      bool
+	linkTarget   string
+	targetPath   string
+	targetExists bool
+}
+
+var writeSyncFileAtomic = filemerge.WriteFileAtomic
+
+func syncRestoreWriteMode(mode os.FileMode) os.FileMode {
+	if mode.Perm() == 0 {
+		return 0o600
+	}
+	return mode
+}
+
+func snapshotSyncFiles(paths []string) (map[string]syncFileSnapshot, error) {
+	snapshots := make(map[string]syncFileSnapshot, len(paths))
+	for _, path := range dedupPaths(paths) {
+		info, err := os.Lstat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				snapshots[path] = syncFileSnapshot{}
+				continue
+			}
+			return nil, fmt.Errorf("inspect managed sync file %q: %w", path, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			linkTarget, err := os.Readlink(path)
+			if err != nil {
+				return nil, fmt.Errorf("read managed sync symlink %q: %w", path, err)
+			}
+			targetPath := linkTarget
+			if !filepath.IsAbs(targetPath) {
+				targetPath = filepath.Join(filepath.Dir(path), targetPath)
+			}
+			targetPath, targetInfo, targetExists, err := resolveSyncSymlinkTarget(targetPath)
+			if err != nil {
+				return nil, fmt.Errorf("resolve managed sync symlink target for %q: %w", path, err)
+			}
+			if !targetExists {
+				snapshots[path] = syncFileSnapshot{exists: true, symlink: true, linkTarget: linkTarget, targetPath: targetPath}
+				continue
+			}
+			data, err := os.ReadFile(targetPath)
+			if err != nil {
+				return nil, fmt.Errorf("snapshot managed sync symlink target %q: %w", targetPath, err)
+			}
+			snapshots[path] = syncFileSnapshot{
+				exists:       true,
+				data:         data,
+				mode:         targetInfo.Mode().Perm(),
+				symlink:      true,
+				linkTarget:   linkTarget,
+				targetPath:   targetPath,
+				targetExists: true,
+			}
+			continue
+		}
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot managed sync file %q: %w", path, err)
+		}
+		snapshots[path] = syncFileSnapshot{exists: true, data: data, mode: info.Mode().Perm()}
+	}
+	return snapshots, nil
+}
+
+func resolveSyncSymlinkTarget(path string) (string, os.FileInfo, bool, error) {
+	current, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", nil, false, err
+	}
+	seen := map[string]struct{}{}
+	for {
+		if _, exists := seen[current]; exists {
+			return "", nil, false, fmt.Errorf("symlink cycle at %q", current)
+		}
+		seen[current] = struct{}{}
+		info, err := os.Lstat(current)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return current, nil, false, nil
+			}
+			return "", nil, false, err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return current, info, true, nil
+		}
+		next, err := os.Readlink(current)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if !filepath.IsAbs(next) {
+			next = filepath.Join(filepath.Dir(current), next)
+		}
+		current = filepath.Clean(next)
+	}
+}
+
+func restoreSyncFiles(snapshots map[string]syncFileSnapshot) error {
+	var restoreErr error
+	for path, snapshot := range snapshots {
+		if !snapshot.exists {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				restoreErr = errors.Join(restoreErr, fmt.Errorf("remove newly created sync file %q: %w", path, err))
+			}
+			continue
+		}
+		mode := snapshot.mode
+		writeMode := syncRestoreWriteMode(mode)
+		if snapshot.symlink {
+			if snapshot.targetExists {
+				if _, err := writeSyncFileAtomic(snapshot.targetPath, snapshot.data, writeMode); err != nil {
+					restoreErr = errors.Join(restoreErr, fmt.Errorf("restore sync symlink target %q: %w", snapshot.targetPath, err))
+					continue
+				}
+				if err := os.Chmod(snapshot.targetPath, mode); err != nil {
+					restoreErr = errors.Join(restoreErr, fmt.Errorf("restore sync symlink target mode %q: %w", snapshot.targetPath, err))
+					continue
+				}
+			} else {
+				if err := os.Remove(snapshot.targetPath); err != nil && !os.IsNotExist(err) {
+					restoreErr = errors.Join(restoreErr, fmt.Errorf("remove newly created sync symlink target %q: %w", snapshot.targetPath, err))
+					continue
+				}
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				restoreErr = errors.Join(restoreErr, fmt.Errorf("replace managed sync symlink %q: %w", path, err))
+				continue
+			}
+			if err := os.Symlink(snapshot.linkTarget, path); err != nil {
+				restoreErr = errors.Join(restoreErr, fmt.Errorf("restore managed sync symlink %q: %w", path, err))
+			}
+			continue
+		}
+		if _, err := writeSyncFileAtomic(path, snapshot.data, writeMode); err != nil {
+			restoreErr = errors.Join(restoreErr, fmt.Errorf("restore sync file %q: %w", path, err))
+			continue
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			restoreErr = errors.Join(restoreErr, fmt.Errorf("restore sync file mode %q: %w", path, err))
+		}
+	}
+	return restoreErr
+}
+
+func changedSyncFiles(candidates []string, before map[string]syncFileSnapshot) ([]string, error) {
+	var changed []string
+	for _, path := range dedupPaths(candidates) {
+		after, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				if before[path].exists {
+					changed = append(changed, path)
+				}
+				continue
+			}
+			return nil, fmt.Errorf("compare managed sync file %q: %w", path, err)
+		}
+		previous := before[path]
+		if !previous.exists || !bytes.Equal(after, previous.data) {
+			changed = append(changed, path)
+		}
+	}
+	return changed, nil
 }
 
 // boolToInt converts a boolean to 0 or 1.
@@ -859,6 +1211,8 @@ func applyResolvedPersona(selection *model.Selection, persisted string) {
 // This is the function the TUI calls directly to avoid CLI flag parsing.
 func RunSyncWithSelection(homeDir string, selection model.Selection) (SyncResult, error) {
 	agentIDs := selection.Agents
+	persistedState, persistedStateErr := state.Read(homeDir)
+	restorePersistedCommunityTools(homeDir, &selection, persistedState)
 
 	// Resolve persona from persisted state when the caller has not provided one.
 	// RunSync already resolves persona before delegating here, so on the CLI path
@@ -867,9 +1221,7 @@ func RunSyncWithSelection(homeDir string, selection model.Selection) (SyncResult
 	// we read state once here and apply the persisted value (or neutral fallback).
 	if selection.Persona == "" {
 		var persistedPersona string
-		if s, err := state.Read(homeDir); err == nil {
-			persistedPersona = s.Persona
-		}
+		persistedPersona = persistedState.Persona
 		applyResolvedPersona(&selection, persistedPersona)
 	}
 
@@ -893,6 +1245,10 @@ func RunSyncWithSelection(homeDir string, selection model.Selection) (SyncResult
 
 	stagePlan := rt.stagePlan()
 	result.Plan = stagePlan
+	before, err := snapshotSyncFiles(rt.managedPaths)
+	if err != nil {
+		return result, err
+	}
 
 	orchestrator := pipeline.NewOrchestrator(pipeline.DefaultRollbackPolicy())
 	result.Execution = orchestrator.Execute(stagePlan)
@@ -903,7 +1259,10 @@ func RunSyncWithSelection(homeDir string, selection model.Selection) (SyncResult
 	// Capture how many managed assets were actually changed.
 	// Deduplicate paths — multiple components may touch the same file
 	// (e.g. Engram and Context7 both merge into settings.json).
-	result.ChangedFiles = dedupPaths(rt.changedFiles)
+	result.ChangedFiles, err = changedSyncFiles(rt.changedFiles, before)
+	if err != nil {
+		return result, err
+	}
 	result.FilesChanged = len(result.ChangedFiles)
 
 	// True no-op: agents were discovered but all managed assets were already
@@ -918,6 +1277,13 @@ func RunSyncWithSelection(homeDir string, selection model.Selection) (SyncResult
 	result.Verify = runPostSyncVerification(homeDir, rt.workspaceDir, selection)
 	if !result.Verify.Ready {
 		return result, fmt.Errorf("post-sync verification failed:\n%s", verify.RenderReport(result.Verify))
+	}
+	if persistedStateErr == nil && !persistedState.CommunityToolsConfigured && selection.CommunityTools != nil {
+		persistedState.CommunityTools = communityToolIDsToStrings(selection.CommunityTools)
+		persistedState.CommunityToolsConfigured = true
+		if err := state.Write(homeDir, persistedState); err != nil {
+			return result, fmt.Errorf("persist migrated community tool selection: %w", err)
+		}
 	}
 
 	return result, nil
@@ -952,6 +1318,8 @@ func RunSync(args []string) (SyncResult, error) {
 	// On error (e.g. state.json absent), treat persisted values as empty — model
 	// maps stay as-is and persona falls back to neutral.
 	persistedState, _ := state.Read(homeDir)
+	RestorePersistedSelection(&selection, persistedState, flags)
+	restorePersistedCommunityTools(homeDir, &selection, persistedState)
 
 	// Load persisted model assignments from state when not provided via flags.
 	// Without this, every CLI sync falls back to defaults and would silently
@@ -1011,11 +1379,7 @@ func RunSync(args []string) (SyncResult, error) {
 		selection.CodexModelAssignments = m
 	}
 	if len(selection.CodexCarrilModelAssignments) == 0 && len(persistedState.CodexCarrilModelAssignments) > 0 {
-		m := make(map[string]string, len(persistedState.CodexCarrilModelAssignments))
-		for k, v := range persistedState.CodexCarrilModelAssignments {
-			m[k] = v
-		}
-		selection.CodexCarrilModelAssignments = m
+		selection.CodexCarrilModelAssignments = model.MigrateLegacyCodexCarrilDefaults(persistedState.CodexCarrilModelAssignments)
 	}
 	if len(selection.CodexPhaseModelAssignments) == 0 && len(persistedState.CodexPhaseModelAssignments) > 0 {
 		m := make(map[string]string, len(persistedState.CodexPhaseModelAssignments))
@@ -1058,6 +1422,43 @@ func RunSync(args []string) (SyncResult, error) {
 	return result, nil
 }
 
+func restorePersistedCommunityTools(homeDir string, selection *model.Selection, persisted state.InstallState) {
+	if selection.CommunityTools != nil {
+		return
+	}
+	if persisted.CommunityToolsConfigured {
+		selection.CommunityTools = make([]model.CommunityToolID, 0, len(persisted.CommunityTools))
+		for _, tool := range persisted.CommunityTools {
+			if model.CommunityToolID(tool) == model.CommunityToolCodeGraph {
+				selection.CommunityTools = append(selection.CommunityTools, model.CommunityToolCodeGraph)
+			}
+		}
+		return
+	}
+	if communitytool.HasManagedCodeGraphGuidance(homeDir) || hasManagedPiCodeGraphManifest(homeDir) {
+		selection.CommunityTools = []model.CommunityToolID{model.CommunityToolCodeGraph}
+	}
+}
+
+func hasManagedPiCodeGraphManifest(homeDir string) bool {
+	path := filepath.Join(homeDir, ".gentle-ai", "pi-codegraph.json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var manifest struct {
+		MCPPath string `json:"mcpPath"`
+		MCP     *struct {
+			AfterHash string `json:"afterHash"`
+		} `json:"mcp"`
+	}
+	return json.Unmarshal(data, &manifest) == nil && filepath.IsAbs(manifest.MCPPath) && manifest.MCP != nil && manifest.MCP.AfterHash != ""
+}
+
 // RenderSyncReport renders a human-readable summary of a sync execution.
 //
 // Unlike verify.RenderReport (which shows verification check statuses), this
@@ -1071,7 +1472,7 @@ func RenderSyncReport(result SyncResult) string {
 	var b strings.Builder
 
 	if result.NoOp {
-		fmt.Fprintln(&b, "gentle-ai sync — no managed sync actions needed")
+		fmt.Fprintln(&b, brand.CLIName+" sync — no managed sync actions needed")
 		if len(result.Agents) == 0 {
 			fmt.Fprintln(&b, "No agents were discovered or specified. Nothing to sync.")
 		} else {
@@ -1082,7 +1483,7 @@ func RenderSyncReport(result SyncResult) string {
 	}
 
 	if result.DryRun {
-		fmt.Fprintln(&b, "gentle-ai sync — dry-run")
+		fmt.Fprintln(&b, brand.CLIName+" sync — dry-run")
 		fmt.Fprintf(&b, "Agents: %s\n", joinAgentIDs(result.Agents))
 
 		compParts := make([]string, 0, len(result.Selection.Components))
@@ -1097,7 +1498,7 @@ func RenderSyncReport(result SyncResult) string {
 		return strings.TrimRight(b.String(), "\n")
 	}
 
-	fmt.Fprintln(&b, "gentle-ai sync — managed sync executed")
+	fmt.Fprintln(&b, brand.CLIName+" sync — managed sync executed")
 	fmt.Fprintf(&b, "Agents synced: %s\n", joinAgentIDs(result.Agents))
 
 	compParts := make([]string, 0, len(result.Selection.Components))

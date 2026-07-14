@@ -18,15 +18,21 @@ import (
 
 type TargetKind string
 
+type Projection string
+
 const (
 	TargetCurrentChanges TargetKind = "current-changes"
 	TargetBaseDiff       TargetKind = "base-diff"
 	TargetExactRevision  TargetKind = "commit-range"
 	TargetFixDiff        TargetKind = "fix-diff"
+
+	ProjectionWorkspace Projection = "workspace"
+	ProjectionStaged    Projection = "staged"
 )
 
 type Target struct {
 	Kind              TargetKind `json:"kind"`
+	Projection        Projection `json:"projection,omitempty"`
 	BaseRef           string     `json:"base_ref,omitempty"`
 	Revision          string     `json:"revision,omitempty"`
 	IntendedUntracked []string   `json:"intended_untracked"`
@@ -35,6 +41,7 @@ type Target struct {
 
 type Snapshot struct {
 	Kind                   TargetKind `json:"kind"`
+	Projection             Projection `json:"projection,omitempty"`
 	BaseTree               string     `json:"base_tree"`
 	CandidateTree          string     `json:"candidate_tree"`
 	PathsDigest            string     `json:"paths_digest"`
@@ -52,11 +59,23 @@ type SnapshotBuilder struct {
 var exactObjectPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$`)
 
 func (builder SnapshotBuilder) Build(ctx context.Context, target Target) (Snapshot, error) {
+	return builder.build(ctx, target, false)
+}
+
+func (builder SnapshotBuilder) build(ctx context.Context, target Target, allowStagedIntended bool) (Snapshot, error) {
 	repo, err := builder.repositoryRoot(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	builder.Repo = repo
+
+	projection, err := canonicalProjection(target.Projection)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if projection == ProjectionStaged && target.Kind != TargetCurrentChanges && target.Kind != TargetBaseDiff && target.Kind != TargetFixDiff {
+		return Snapshot{}, errors.New("staged projection is only supported for current-changes, base-diff, and fix-diff targets")
+	}
 
 	var baseTree, candidateTree, untrackedProof string
 	intended := []string{}
@@ -74,16 +93,33 @@ func (builder SnapshotBuilder) Build(ctx context.Context, target Target) (Snapsh
 		if err != nil {
 			return Snapshot{}, err
 		}
-		baseTree, candidateTree, untrackedProof, err = builder.buildCurrentChanges(ctx, intended)
+		if projection == ProjectionStaged && len(intended) != 0 {
+			return Snapshot{}, errors.New("staged projection does not accept intended-untracked paths")
+		}
+		baseTree, candidateTree, untrackedProof, err = builder.buildCurrentChanges(ctx, intended, allowStagedIntended, projection)
 	case TargetBaseDiff:
 		if strings.TrimSpace(target.BaseRef) == "" {
 			return Snapshot{}, errors.New("base-diff requires base_ref")
 		}
-		baseTree, err = builder.resolveTree(ctx, target.BaseRef)
-		if err == nil {
-			candidateTree, err = builder.resolveTree(ctx, "HEAD")
+		if strings.Contains(target.BaseRef, "..") {
+			return Snapshot{}, errors.New("base-diff base_ref must be one revision, not a range")
 		}
-		untrackedProof = hashCanonical("gentle-ai.intended-untracked/v1")
+		intended, err = canonicalPaths(target.IntendedUntracked)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if projection == ProjectionStaged && len(intended) != 0 {
+			return Snapshot{}, errors.New("staged projection does not accept intended-untracked paths")
+		}
+		baseTree, err = builder.resolveTree(ctx, target.BaseRef)
+		if err == nil && projection == ProjectionStaged {
+			candidateTree, err = builder.resolveTree(ctx, "HEAD")
+			if err == nil {
+				untrackedProof, err = builder.untrackedProof(ctx, candidateTree, intended)
+			}
+		} else if err == nil {
+			candidateTree, untrackedProof, err = builder.buildHeadWithIntended(ctx, intended)
+		}
 	case TargetExactRevision:
 		baseTree, candidateTree, err = builder.resolveExactRevision(ctx, target.Revision)
 		untrackedProof = hashCanonical("gentle-ai.intended-untracked/v1")
@@ -98,7 +134,10 @@ func (builder SnapshotBuilder) Build(ctx context.Context, target Target) (Snapsh
 		if err != nil {
 			return Snapshot{}, err
 		}
-		_, candidateTree, untrackedProof, err = builder.buildCurrentChanges(ctx, intended)
+		if projection == ProjectionStaged && len(intended) != 0 {
+			return Snapshot{}, errors.New("staged projection does not accept intended-untracked paths")
+		}
+		_, candidateTree, untrackedProof, err = builder.buildCurrentChanges(ctx, intended, false, projection)
 		if err == nil {
 			baseTree, err = builder.resolveTree(ctx, target.BaseRef)
 		}
@@ -114,16 +153,190 @@ func (builder SnapshotBuilder) Build(ctx context.Context, target Target) (Snapsh
 		return Snapshot{}, err
 	}
 	pathsDigest := digestPaths(paths)
-	identity := snapshotIdentity(target.Kind, baseTree, candidateTree, pathsDigest, untrackedProof, intended, ledgerIDs)
+	identity := snapshotIdentityForProjection(target.Kind, projection, baseTree, candidateTree, pathsDigest, untrackedProof, intended, ledgerIDs)
 	return Snapshot{
-		Kind: target.Kind, BaseTree: baseTree, CandidateTree: candidateTree,
+		Kind: target.Kind, Projection: projection, BaseTree: baseTree, CandidateTree: candidateTree,
 		PathsDigest: pathsDigest, IntendedUntracked: intended,
 		IntendedUntrackedProof: untrackedProof, LedgerIDs: ledgerIDs,
 		Paths: paths, Identity: identity,
 	}, nil
 }
 
+func (builder SnapshotBuilder) buildHeadWithIntended(ctx context.Context, intended []string) (string, string, error) {
+	tracked := 0
+	for _, logicalPath := range intended {
+		output, err := runGit(ctx, builder.Repo, nil, nil, "ls-tree", "-z", "HEAD", "--", literalPathspec(logicalPath))
+		if err != nil {
+			return "", "", err
+		}
+		if len(output) > 0 {
+			tracked++
+		}
+	}
+	if tracked != 0 && tracked != len(intended) {
+		return "", "", errors.New("intended-untracked paths must transition into HEAD all-or-none")
+	}
+	if tracked == 0 {
+		if err := builder.rejectIgnoredIntended(ctx, intended); err != nil {
+			return "", "", err
+		}
+	}
+
+	temp, err := os.CreateTemp("", "gentle-ai-review-index-*")
+	if err != nil {
+		return "", "", err
+	}
+	tempIndex := temp.Name()
+	defer os.Remove(tempIndex)
+	if err := temp.Close(); err != nil {
+		return "", "", err
+	}
+	env := []string{"GIT_INDEX_FILE=" + tempIndex}
+	if _, err := runGit(ctx, builder.Repo, env, nil, "read-tree", "HEAD"); err != nil {
+		return "", "", err
+	}
+	if len(intended) > 0 && tracked == 0 {
+		args := append([]string{"add", "--"}, literalPathspecs(intended)...)
+		if _, err := runGit(ctx, builder.Repo, env, nil, args...); err != nil {
+			return "", "", err
+		}
+	}
+	output, err := runGit(ctx, builder.Repo, env, nil, "write-tree")
+	if err != nil {
+		return "", "", err
+	}
+	candidateTree := strings.TrimSpace(string(output))
+	proof, err := builder.untrackedProof(ctx, candidateTree, intended)
+	return candidateTree, proof, err
+}
+
+// ValidateEvidence binds snapshot metadata to repository object evidence.
+func (builder SnapshotBuilder) ValidateEvidence(ctx context.Context, snapshot Snapshot) error {
+	repo, err := builder.repositoryRoot(ctx)
+	if err != nil {
+		return err
+	}
+	builder.Repo = repo
+	paths, err := builder.changedPaths(ctx, snapshot.BaseTree, snapshot.CandidateTree)
+	if err != nil {
+		return err
+	}
+	proof, err := builder.untrackedProof(ctx, snapshot.CandidateTree, snapshot.IntendedUntracked)
+	if err != nil {
+		return err
+	}
+	digest := digestPaths(paths)
+	projection, err := canonicalProjection(snapshot.Projection)
+	if err != nil {
+		return err
+	}
+	identity := snapshotIdentityForProjection(snapshot.Kind, projection, snapshot.BaseTree, snapshot.CandidateTree, digest, proof, snapshot.IntendedUntracked, snapshot.LedgerIDs)
+	if !equalStrings(paths, snapshot.Paths) || digest != snapshot.PathsDigest || proof != snapshot.IntendedUntrackedProof || identity != snapshot.Identity {
+		return errors.New("snapshot paths, digests, or identity do not match Git tree evidence")
+	}
+	return nil
+}
+
+func rebuildCurrentSnapshotEvidence(ctx context.Context, repo string, snapshot Snapshot) error {
+	if strings.TrimSpace(repo) == "" {
+		return errors.New("repository evidence is required for invalidation")
+	}
+	target := Target{Kind: snapshot.Kind, Projection: snapshot.Projection, IntendedUntracked: append([]string(nil), snapshot.IntendedUntracked...)}
+	if target.IntendedUntracked == nil {
+		target.IntendedUntracked = []string{}
+	}
+	switch snapshot.Kind {
+	case TargetCurrentChanges:
+	case TargetBaseDiff:
+		target.BaseRef = snapshot.BaseTree
+	default:
+		return errors.New("invalidation supports only live current-changes or base-diff snapshots")
+	}
+	live, err := (SnapshotBuilder{Repo: repo}).Build(ctx, target)
+	if err != nil {
+		return err
+	}
+	if !snapshotsEqual(live, snapshot) {
+		return fmt.Errorf("live repository snapshot no longer matches the reviewing authority: expected %s, got %s", snapshot.Identity, live.Identity)
+	}
+	return nil
+}
+
+// DiffStats returns the canonical base-to-candidate numstat for a validated
+// snapshot boundary. It rejects any mismatch with the snapshot path set.
+func (builder SnapshotBuilder) DiffStats(ctx context.Context, snapshot Snapshot) ([]DiffStat, error) {
+	repo, err := builder.repositoryRoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	output, err := runGit(ctx, repo, nil, nil, "diff", "--numstat", "--no-renames", snapshot.BaseTree, snapshot.CandidateTree, "--")
+	if err != nil {
+		return nil, err
+	}
+	stats := make([]DiffStat, 0, len(snapshot.Paths))
+	seenPaths := make(map[string]struct{}, len(snapshot.Paths))
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("unexpected immutable diff stat %q", line)
+		}
+		logicalPath, err := normalizeLogicalPath(fields[2])
+		if err != nil {
+			return nil, err
+		}
+		stat := DiffStat{Path: logicalPath, Generated: isGeneratedGoldenPath(logicalPath)}
+		if fields[0] == "-" && fields[1] == "-" {
+			stat.Binary = true
+		} else {
+			stat.Additions, err = strconv.Atoi(fields[0])
+			if err != nil {
+				return nil, fmt.Errorf("parse additions for %q: %w", stat.Path, err)
+			}
+			stat.Deletions, err = strconv.Atoi(fields[1])
+			if err != nil {
+				return nil, fmt.Errorf("parse deletions for %q: %w", stat.Path, err)
+			}
+		}
+		stats = append(stats, stat)
+		seenPaths[stat.Path] = struct{}{}
+	}
+	for _, path := range snapshot.Paths {
+		if _, ok := seenPaths[path]; !ok {
+			return nil, fmt.Errorf("immutable snapshot path %q is missing from tree diff stats", path)
+		}
+	}
+	if len(seenPaths) != len(snapshot.Paths) {
+		return nil, errors.New("immutable tree diff contains paths outside the review snapshot")
+	}
+	return stats, nil
+}
+
+func isGeneratedGoldenPath(logicalPath string) bool {
+	normalized := "/" + strings.TrimPrefix(filepath.ToSlash(logicalPath), "./")
+	return strings.Contains(normalized, "/testdata/golden/") && strings.HasSuffix(normalized, ".golden")
+}
+
 func (builder SnapshotBuilder) repositoryRoot(ctx context.Context) (string, error) {
+	root, err := builder.ResolveRepositoryRoot(ctx)
+	if err != nil {
+		return "", err
+	}
+	abs, err := canonicalRepositoryPath(builder.Repo)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Clean(root) != filepath.Clean(abs) {
+		return "", fmt.Errorf("snapshot repo %s is not the repository root %s", abs, root)
+	}
+	return root, nil
+}
+
+// ResolveRepositoryRoot resolves Repo through the hardened review Git boundary.
+// Unlike Build, it accepts a path anywhere inside the requested repository.
+func (builder SnapshotBuilder) ResolveRepositoryRoot(ctx context.Context) (string, error) {
 	if strings.TrimSpace(builder.Repo) == "" {
 		return "", errors.New("snapshot repository path is required")
 	}
@@ -139,10 +352,42 @@ func (builder SnapshotBuilder) repositoryRoot(ctx context.Context) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if filepath.Clean(root) != filepath.Clean(abs) {
-		return "", fmt.Errorf("snapshot repo %s is not the repository root %s", abs, root)
-	}
 	return root, nil
+}
+
+// DiscoverIntendedUntracked returns canonical untracked paths from the
+// requested repository while ignoring inherited Git repository selectors.
+func (builder SnapshotBuilder) DiscoverIntendedUntracked(ctx context.Context) ([]string, error) {
+	root, err := builder.ResolveRepositoryRoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	output, err := runGit(ctx, root, nil, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	parts := bytes.Split(output, []byte{0})
+	paths := make([]string, 0, len(parts))
+	for _, item := range parts {
+		if len(item) > 0 {
+			paths = append(paths, string(item))
+		}
+	}
+	return canonicalPaths(paths)
+}
+
+// HasDirtyTrackedChanges reports whether the worktree or index differs from
+// HEAD, excluding untracked paths.
+func (builder SnapshotBuilder) HasDirtyTrackedChanges(ctx context.Context) (bool, error) {
+	root, err := builder.ResolveRepositoryRoot(ctx)
+	if err != nil {
+		return false, err
+	}
+	output, err := runGit(ctx, root, nil, nil, "diff", "--name-only", "-z", "HEAD", "--")
+	if err != nil {
+		return false, err
+	}
+	return len(output) != 0, nil
 }
 
 func canonicalRepositoryPath(path string) (string, error) {
@@ -157,7 +402,7 @@ func canonicalRepositoryPath(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func (builder SnapshotBuilder) buildCurrentChanges(ctx context.Context, intended []string) (string, string, string, error) {
+func (builder SnapshotBuilder) buildCurrentChanges(ctx context.Context, intended []string, allowStagedIntended bool, projection Projection) (string, string, string, error) {
 	baseTree, err := builder.resolveTree(ctx, "HEAD")
 	if err != nil {
 		return "", "", "", err
@@ -175,10 +420,24 @@ func (builder SnapshotBuilder) buildCurrentChanges(ctx context.Context, intended
 		return "", "", "", fmt.Errorf("read real index: %w", err)
 	}
 
+	stagedIntended := 0
 	for _, logicalPath := range intended {
-		if _, err := runGit(ctx, builder.Repo, nil, nil, "ls-files", "--error-unmatch", "--", logicalPath); err == nil {
-			return "", "", "", fmt.Errorf("intended-untracked path %q is already tracked", logicalPath)
+		if _, err := runGit(ctx, builder.Repo, nil, nil, "ls-files", "--error-unmatch", "--", literalPathspec(logicalPath)); err == nil {
+			if !allowStagedIntended {
+				return "", "", "", fmt.Errorf("intended-untracked path %q is already tracked", logicalPath)
+			}
+			stagedIntended++
 		}
+	}
+	if stagedIntended > 0 && stagedIntended != len(intended) {
+		return "", "", "", errors.New("intended-untracked paths must be either all untracked or all staged")
+	}
+	if stagedIntended == 0 {
+		if err := builder.rejectIgnoredIntended(ctx, intended); err != nil {
+			return "", "", "", err
+		}
+	}
+	for _, logicalPath := range intended {
 		info, err := os.Lstat(filepath.Join(builder.Repo, filepath.FromSlash(logicalPath)))
 		if err != nil {
 			return "", "", "", fmt.Errorf("intended-untracked path %q: %w", logicalPath, err)
@@ -187,27 +446,28 @@ func (builder SnapshotBuilder) buildCurrentChanges(ctx context.Context, intended
 			return "", "", "", fmt.Errorf("intended-untracked path %q must name a file or symlink, not a directory", logicalPath)
 		}
 	}
-
 	temp, err := os.CreateTemp("", "gentle-ai-review-index-*")
 	if err != nil {
 		return "", "", "", err
 	}
 	tempIndex := temp.Name()
+	defer os.Remove(tempIndex)
 	if _, err := temp.Write(indexContent); err != nil {
 		return "", "", "", err
 	}
 	if err := temp.Close(); err != nil {
 		return "", "", "", err
 	}
-	defer os.Remove(tempIndex)
 	env := []string{"GIT_INDEX_FILE=" + tempIndex}
-	if _, err := runGit(ctx, builder.Repo, env, nil, "add", "-u", "--", "."); err != nil {
-		return "", "", "", err
-	}
-	if len(intended) > 0 {
-		args := append([]string{"add", "--"}, intended...)
-		if _, err := runGit(ctx, builder.Repo, env, nil, args...); err != nil {
+	if projection != ProjectionStaged {
+		if _, err := runGit(ctx, builder.Repo, env, nil, "add", "-u", "--", "."); err != nil {
 			return "", "", "", err
+		}
+		if len(intended) > 0 {
+			args := append([]string{"add", "--"}, literalPathspecs(intended)...)
+			if _, err := runGit(ctx, builder.Repo, env, nil, args...); err != nil {
+				return "", "", "", err
+			}
 		}
 	}
 	candidateOutput, err := runGit(ctx, builder.Repo, env, nil, "write-tree")
@@ -215,6 +475,11 @@ func (builder SnapshotBuilder) buildCurrentChanges(ctx context.Context, intended
 		return "", "", "", err
 	}
 	candidateTree := strings.TrimSpace(string(candidateOutput))
+	if allowStagedIntended && projection != ProjectionStaged {
+		if _, err := runGit(ctx, builder.Repo, nil, nil, "diff", "--cached", "--quiet", candidateTree, "--"); err != nil {
+			return "", "", "", errors.New("staged tree does not exactly match the complete reviewed candidate")
+		}
+	}
 	proof, err := builder.untrackedProof(ctx, candidateTree, intended)
 	if err != nil {
 		return "", "", "", err
@@ -296,11 +561,25 @@ func (builder SnapshotBuilder) changedPaths(ctx context.Context, baseTree, candi
 	return paths, nil
 }
 
+func (builder SnapshotBuilder) rejectIgnoredIntended(ctx context.Context, intended []string) error {
+	for _, logicalPath := range intended {
+		_, err := runGit(ctx, builder.Repo, nil, nil, "check-ignore", "--quiet", "--no-index", "--", logicalPath)
+		if err == nil {
+			return fmt.Errorf("intended-untracked path %q is ignored", logicalPath)
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return err
+		}
+	}
+	return nil
+}
+
 func (builder SnapshotBuilder) untrackedProof(ctx context.Context, candidateTree string, intended []string) (string, error) {
 	hash := sha256.New()
 	hash.Write([]byte("gentle-ai.intended-untracked/v1\x00"))
 	for _, logicalPath := range intended {
-		output, err := runGit(ctx, builder.Repo, nil, nil, "ls-tree", "-z", candidateTree, "--", logicalPath)
+		output, err := runGit(ctx, builder.Repo, nil, nil, "ls-tree", "-z", candidateTree, "--", literalPathspec(logicalPath))
 		if err != nil {
 			return "", err
 		}
@@ -311,6 +590,18 @@ func (builder SnapshotBuilder) untrackedProof(ctx context.Context, candidateTree
 		writeLengthPrefixed(hash, output)
 	}
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func literalPathspec(logicalPath string) string {
+	return ":(literal)" + logicalPath
+}
+
+func literalPathspecs(logicalPaths []string) []string {
+	result := make([]string, len(logicalPaths))
+	for index, logicalPath := range logicalPaths {
+		result[index] = literalPathspec(logicalPath)
+	}
+	return result
 }
 
 func canonicalPaths(values []string) ([]string, error) {
@@ -329,6 +620,29 @@ func canonicalPaths(values []string) ([]string, error) {
 		}
 	}
 	return normalized, nil
+}
+
+// pathsAreSubset verifies that a correction can only touch paths that were
+// present in the immutable genesis snapshot.
+func pathsAreSubset(paths, genesis []string) error {
+	canonicalCandidate, err := canonicalPaths(paths)
+	if err != nil || !equalStrings(canonicalCandidate, paths) {
+		return errors.New("snapshot paths must be canonical")
+	}
+	canonicalGenesis, err := canonicalPaths(genesis)
+	if err != nil || !equalStrings(canonicalGenesis, genesis) {
+		return errors.New("genesis snapshot paths must be canonical")
+	}
+	allowed := make(map[string]struct{}, len(genesis))
+	for _, path := range genesis {
+		allowed[path] = struct{}{}
+	}
+	for _, path := range paths {
+		if _, ok := allowed[path]; !ok {
+			return fmt.Errorf("correction path %q is outside immutable genesis scope", path)
+		}
+	}
+	return nil
 }
 
 func canonicalStrings(values []string, label string) ([]string, error) {
@@ -358,10 +672,33 @@ func digestPaths(paths []string) string {
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
 }
 
+func canonicalProjection(projection Projection) (Projection, error) {
+	switch projection {
+	case "", ProjectionWorkspace:
+		return "", nil
+	case ProjectionStaged:
+		return ProjectionStaged, nil
+	default:
+		return "", fmt.Errorf("unsupported projection %q", projection)
+	}
+}
+
 func snapshotIdentity(kind TargetKind, baseTree, candidateTree, pathsDigest, proof string, intended, ledgerIDs []string) string {
+	return snapshotIdentityForProjection(kind, "", baseTree, candidateTree, pathsDigest, proof, intended, ledgerIDs)
+}
+
+func snapshotIdentityForProjection(kind TargetKind, projection Projection, baseTree, candidateTree, pathsDigest, proof string, intended, ledgerIDs []string) string {
 	hash := sha256.New()
-	hash.Write([]byte("gentle-ai.review-snapshot/v1\x00"))
-	for _, value := range []string{string(kind), baseTree, candidateTree, pathsDigest, proof} {
+	if projection == ProjectionStaged {
+		hash.Write([]byte("gentle-ai.review-snapshot/v2\x00"))
+	} else {
+		hash.Write([]byte("gentle-ai.review-snapshot/v1\x00"))
+	}
+	values := []string{string(kind), baseTree, candidateTree, pathsDigest, proof}
+	if projection == ProjectionStaged {
+		values = []string{string(kind), string(projection), baseTree, candidateTree, pathsDigest, proof}
+	}
+	for _, value := range values {
 		writeLengthPrefixed(hash, []byte(value))
 	}
 	for _, value := range intended {

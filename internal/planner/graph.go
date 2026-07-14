@@ -45,6 +45,10 @@ func MVPGraph() Graph {
 		model.ComponentTheme:              nil,
 		model.ComponentClaudeTheme:        nil,
 		model.ComponentOpenCodeGentleLogo: nil,
+		// BIP Blueprint planning layer: opt-in fan-out of the 14 bip-plan-*
+		// skills via skills.Inject. No hard dependency on ComponentSkills —
+		// the injector reuses skills.Inject directly and owns its files.
+		model.ComponentBIPPlan: nil,
 	})
 }
 

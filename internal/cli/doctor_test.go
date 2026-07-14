@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 // --- checkOneTool ---
@@ -267,9 +269,47 @@ func TestCheckStateJSON_Missing(t *testing.T) {
 	}
 }
 
+// TestKnownToolsUsesBrandCLIName verifies the doctor self-detection tool list
+// looks for the currently-typed binary name, not the upstream literal.
+func TestKnownToolsUsesBrandCLIName(t *testing.T) {
+	found := false
+	for _, tool := range knownTools {
+		if tool == brand.CLIName {
+			found = true
+		}
+		if tool == "gentle-ai" && brand.CLIName != "gentle-ai" {
+			t.Errorf("knownTools should not contain the upstream literal %q once rebranded", tool)
+		}
+	}
+	if !found {
+		t.Errorf("knownTools should contain brand.CLIName %q, got %v", brand.CLIName, knownTools)
+	}
+}
+
+// TestCheckStateJSON_RemediesUseBrandCLIName verifies remedy strings route the
+// typed command through brand.CLIName instead of the upstream literal.
+func TestCheckStateJSON_RemediesUseBrandCLIName(t *testing.T) {
+	homeDir := t.TempDir() // no state file -> "not found" branch
+
+	got := checkStateJSON(homeDir)
+	if !strings.Contains(got.Remedy, brand.CLIName+" install") {
+		t.Errorf("remedy should suggest '%s install', got: %q", brand.CLIName, got.Remedy)
+	}
+}
+
+// TestDoctorHeaderUsesBrandCLIName verifies the doctor report header routes
+// through brand.CLIName.
+func TestDoctorHeaderUsesBrandCLIName(t *testing.T) {
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, DoctorReport{})
+	if !strings.Contains(buf.String(), brand.CLIName+" doctor") {
+		t.Errorf("doctor header should contain '%s doctor', got:\n%s", brand.CLIName, buf.String())
+	}
+}
+
 func TestCheckStateJSON_Malformed(t *testing.T) {
 	homeDir := t.TempDir()
-	stateDir := filepath.Join(homeDir, ".gentle-ai")
+	stateDir := filepath.Join(homeDir, brand.DataDir)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +329,7 @@ func TestCheckStateJSON_Malformed(t *testing.T) {
 
 func TestCheckStateJSON_AgentConfigDirMissing(t *testing.T) {
 	homeDir := t.TempDir()
-	stateDir := filepath.Join(homeDir, ".gentle-ai")
+	stateDir := filepath.Join(homeDir, brand.DataDir)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +351,7 @@ func TestCheckStateJSON_AgentConfigDirMissing(t *testing.T) {
 
 func TestCheckStateJSON_OK(t *testing.T) {
 	homeDir := t.TempDir()
-	stateDir := filepath.Join(homeDir, ".gentle-ai")
+	stateDir := filepath.Join(homeDir, brand.DataDir)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +491,7 @@ func TestRunDoctor_IntegrationAllMocked(t *testing.T) {
 	}()
 
 	homeDir := t.TempDir()
-	stateDir := filepath.Join(homeDir, ".gentle-ai")
+	stateDir := filepath.Join(homeDir, brand.DataDir)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +518,7 @@ func TestRunDoctor_IntegrationAllMocked(t *testing.T) {
 	}
 
 	output := buf.String()
-	if !strings.Contains(output, "gentle-ai doctor") {
+	if !strings.Contains(output, brand.CLIName+" doctor") {
 		t.Error("expected header in output")
 	}
 	if !strings.Contains(output, "Summary:") {

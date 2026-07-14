@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/internal/agents"
+	"github.com/gentleman-programming/gentle-ai/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 )
@@ -73,15 +75,67 @@ func sddReviewSubAgentsForCodeGraphTest() []string {
 		"review-readability",
 		"review-reliability",
 		"review-resilience",
+		"review-refuter",
 	}
 }
 
-func nativeMarkdownSubAgentsForCodeGraphTest(agentID model.AgentID) []string {
-	agents := sddInstalledSubAgentsForCodeGraphTest()
-	if agentID == model.AgentCursor || agentID == model.AgentKimi {
-		return withoutStrings(agents, sddJudgmentDaySubAgentsForCodeGraphTest()...)
+func sddShellDisabledSubAgentsForCodeGraphTest() []string {
+	agents := []string{"jd-judge-a", "jd-judge-b"}
+	return append(agents, sddReviewSubAgentsForCodeGraphTest()...)
+}
+
+func assertOpenCodeSubAgentReadOnlyTools(t *testing.T, agentsMap map[string]any, agentName string) {
+	t.Helper()
+	agent, ok := agentsMap[agentName].(map[string]any)
+	if !ok {
+		t.Fatalf("agent %q missing or not an object", agentName)
 	}
-	return agents
+	tools, ok := agent["tools"].(map[string]any)
+	if !ok {
+		t.Fatalf("agent %q tools have type %T, want object", agentName, agent["tools"])
+	}
+	for tool, want := range map[string]bool{
+		"read":  true,
+		"write": false,
+		"edit":  false,
+		"bash":  false,
+		"task":  false,
+	} {
+		got, ok := tools[tool].(bool)
+		if !ok || got != want {
+			t.Fatalf("agent %q tool %q = %v, want %t", agentName, tool, tools[tool], want)
+		}
+	}
+}
+
+func nativeMarkdownSubAgentFilesForCodeGraphTest(t *testing.T, adapter agents.Adapter) []string {
+	t.Helper()
+	entries, err := assets.FS.ReadDir(adapter.EmbeddedSubAgentsDir())
+	if err != nil {
+		t.Fatalf("ReadDir(%q) error = %v", adapter.EmbeddedSubAgentsDir(), err)
+	}
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && isMarkdownSubAgentPromptFile(entry.Name()) {
+			files = append(files, entry.Name())
+		}
+	}
+	return files
+}
+
+func nativeToolsLineForCodeGraphTest(t *testing.T, content string) string {
+	t.Helper()
+	end := strings.Index(content, "\n---\n")
+	if !strings.HasPrefix(content, "---\n") || end < 0 {
+		t.Fatal("native prompt missing frontmatter")
+	}
+	for _, line := range strings.Split(content[:end], "\n") {
+		if strings.HasPrefix(line, "tools:") {
+			return line
+		}
+	}
+	t.Fatal("native prompt missing tools line")
+	return ""
 }
 
 func kimiYAMLSubagentFilesForCodeGraphTest() []string {
@@ -228,13 +282,7 @@ func TestWriteSharedPromptFilesContent(t *testing.T) {
 }
 
 func TestWriteSharedPromptFilesLanguageContract(t *testing.T) {
-	home := t.TempDir()
-
-	if _, err := WriteSharedPromptFiles(home, nil); err != nil {
-		t.Fatalf("WriteSharedPromptFiles() error = %v", err)
-	}
-
-	for _, fileName := range []string{
+	phases := []string{
 		"sdd-init.md",
 		"sdd-explore.md",
 		"sdd-propose.md",
@@ -245,20 +293,34 @@ func TestWriteSharedPromptFilesLanguageContract(t *testing.T) {
 		"sdd-verify.md",
 		"sdd-archive.md",
 		"sdd-onboard.md",
-	} {
-		t.Run(fileName, func(t *testing.T) {
-			path := filepath.Join(SharedPromptDir(home), fileName)
-			content, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("ReadFile(%q) error = %v", path, err)
+	}
+
+	for _, capability := range []string{"capable", "small"} {
+		t.Run(capability, func(t *testing.T) {
+			home := t.TempDir()
+			phaseCapabilities := make(map[string]string, len(phases))
+			for _, fileName := range phases {
+				phaseCapabilities[strings.TrimSuffix(fileName, ".md")] = capability
 			}
-			text := string(content)
-			for _, required := range []string{
-				"Generated technical artifacts default to English",
-				"If Spanish technical artifacts are explicitly requested, use neutral/professional Spanish",
-			} {
-				if !strings.Contains(text, required) {
-					t.Fatalf("%s missing delegated prompt language contract %q", fileName, required)
+			if _, err := WriteSharedPromptFiles(home, phaseCapabilities); err != nil {
+				t.Fatalf("WriteSharedPromptFiles(%s) error = %v", capability, err)
+			}
+
+			for _, fileName := range phases {
+				path := filepath.Join(SharedPromptDir(home), fileName)
+				content, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("ReadFile(%q) error = %v", path, err)
+				}
+				text := string(content)
+				for _, required := range []string{
+					"Generated technical artifacts default to English",
+					"If technical artifacts are explicitly requested in another language, use a neutral/professional register",
+					"Public/contextual comments follow the target context language",
+				} {
+					if !strings.Contains(text, required) {
+						t.Fatalf("%s/%s missing delegated prompt language contract %q", capability, fileName, required)
+					}
 				}
 			}
 		})
@@ -355,7 +417,7 @@ func TestWriteSharedPromptFilesOmitCodeGraphGuidanceByDefault(t *testing.T) {
 			t.Fatalf("ReadFile(%q) error = %v", path, err)
 		}
 		text := string(content)
-		if strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(text, "codegraph init <project-root>") {
+		if strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(text, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s unexpectedly contains CodeGraph guidance by default", phase)
 		}
 	}
@@ -376,7 +438,7 @@ func TestWriteSharedPromptFilesIncludeCodeGraphGuidanceWhenEnabled(t *testing.T)
 			t.Fatalf("ReadFile(%q) error = %v", path, err)
 		}
 		text := string(content)
-		if !strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(text, "codegraph init <project-root>") {
+		if !strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(text, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s missing CodeGraph guidance when enabled", phase)
 		}
 		if count := strings.Count(text, "<!-- gentle-ai:codegraph-guidance -->"); count != 1 {
@@ -396,13 +458,13 @@ func TestInjectOpenCodeSingleModeSubagentPromptsOmitCodeGraphGuidanceByDefault(t
 	agentsMap := readOpenCodeAgents(t, filepath.Join(home, ".config", "opencode", "opencode.json"))
 	for _, agentName := range sddInstalledSubAgentsForCodeGraphTest() {
 		prompt := agentPrompt(t, agentsMap, agentName)
-		if strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(prompt, "codegraph init <project-root>") {
+		if strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(prompt, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s unexpectedly contains CodeGraph guidance by default", agentName)
 		}
 	}
 }
 
-func TestInjectOpenCodeSingleModeSubagentPromptsIncludeCodeGraphGuidanceWhenEnabled(t *testing.T) {
+func TestInjectOpenCodeSingleModeSubagentPromptsRespectBashCapabilityWhenCodeGraphEnabled(t *testing.T) {
 	home := t.TempDir()
 	mockNoPackageManager(t)
 
@@ -411,14 +473,22 @@ func TestInjectOpenCodeSingleModeSubagentPromptsIncludeCodeGraphGuidanceWhenEnab
 	}
 
 	agentsMap := readOpenCodeAgents(t, filepath.Join(home, ".config", "opencode", "opencode.json"))
-	for _, agentName := range sddInstalledSubAgentsForCodeGraphTest() {
+	bashCapableAgents := append(SharedPromptPhases(), "jd-fix-agent")
+	for _, agentName := range bashCapableAgents {
 		prompt := agentPrompt(t, agentsMap, agentName)
-		if !strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(prompt, "codegraph init <project-root>") {
+		if !strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(prompt, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s missing CodeGraph guidance when enabled", agentName)
 		}
 		if count := strings.Count(prompt, "<!-- gentle-ai:codegraph-guidance -->"); count != 1 {
 			t.Fatalf("%s has %d CodeGraph guidance sections, want 1", agentName, count)
 		}
+	}
+	for _, agentName := range sddShellDisabledSubAgentsForCodeGraphTest() {
+		prompt := agentPrompt(t, agentsMap, agentName)
+		if strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(prompt, "gentle-ai codegraph init --cwd <project-root>") {
+			t.Fatalf("%s contains shell-based CodeGraph guidance with bash disabled", agentName)
+		}
+		assertOpenCodeSubAgentReadOnlyTools(t, agentsMap, agentName)
 	}
 }
 
@@ -437,29 +507,34 @@ func TestInjectOpenCodeMultiModeSubagentPromptFilesIncludeCodeGraphGuidanceWhenE
 			t.Fatalf("ReadFile(%q) error = %v", path, err)
 		}
 		text := string(content)
-		if !strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(text, "codegraph init <project-root>") {
+		if !strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(text, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s missing CodeGraph guidance when enabled", phase)
 		}
 	}
 
 	agentsMap := readOpenCodeAgents(t, filepath.Join(home, ".config", "opencode", "opencode.json"))
-	inlineSubagents := append(sddJudgmentDaySubAgentsForCodeGraphTest(), sddReviewSubAgentsForCodeGraphTest()...)
-	for _, agentName := range inlineSubagents {
+	fixPrompt := agentPrompt(t, agentsMap, "jd-fix-agent")
+	if !strings.Contains(fixPrompt, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(fixPrompt, "gentle-ai codegraph init --cwd <project-root>") {
+		t.Fatal("jd-fix-agent missing CodeGraph guidance in multi-mode inline prompt when enabled")
+	}
+	for _, agentName := range sddShellDisabledSubAgentsForCodeGraphTest() {
 		prompt := agentPrompt(t, agentsMap, agentName)
-		if !strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(prompt, "codegraph init <project-root>") {
-			t.Fatalf("%s missing CodeGraph guidance in multi-mode inline prompt when enabled", agentName)
+		if strings.Contains(prompt, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(prompt, "gentle-ai codegraph init --cwd <project-root>") {
+			t.Fatalf("%s contains shell-based CodeGraph guidance with bash disabled", agentName)
 		}
+		assertOpenCodeSubAgentReadOnlyTools(t, agentsMap, agentName)
 	}
 }
 
 func TestInjectNativeSDDSubagentsIncludeCodeGraphGuidanceWhenEnabled(t *testing.T) {
 	tests := []struct {
-		name    string
-		agentID model.AgentID
+		name      string
+		agentID   model.AgentID
+		toolGrant string
 	}{
-		{name: "claude", agentID: model.AgentClaudeCode},
+		{name: "claude", agentID: model.AgentClaudeCode, toolGrant: claudeCodeGraphToolGrant},
 		{name: "cursor", agentID: model.AgentCursor},
-		{name: "kiro", agentID: model.AgentKiroIDE},
+		{name: "kiro", agentID: model.AgentKiroIDE, toolGrant: kiroCodeGraphToolGrant},
 		{name: "kimi", agentID: model.AgentKimi},
 	}
 
@@ -467,48 +542,101 @@ func TestInjectNativeSDDSubagentsIncludeCodeGraphGuidanceWhenEnabled(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			adapter := mustAdapter(t, tc.agentID)
+			guidance := communitytool.CodeGraphGuidanceMarkdown()
 
-			if _, err := Inject(home, adapter, model.SDDModeSingle, InjectOptions{CodeGraphGuidanceMarkdown: communitytool.CodeGraphGuidanceMarkdown()}); err != nil {
+			if _, err := Inject(home, adapter, model.SDDModeSingle, InjectOptions{CodeGraphGuidanceMarkdown: guidance}); err != nil {
 				t.Fatalf("Inject(%s) error = %v", tc.name, err)
 			}
 
-			for _, agentName := range nativeMarkdownSubAgentsForCodeGraphTest(tc.agentID) {
-				path := filepath.Join(adapter.SubAgentsDir(home), agentName+".md")
+			foundRefuter := false
+			for _, fileName := range nativeMarkdownSubAgentFilesForCodeGraphTest(t, adapter) {
+				foundRefuter = foundRefuter || fileName == "review-refuter.md"
+				path := filepath.Join(adapter.SubAgentsDir(home), fileName)
 				content, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatalf("ReadFile(%q) error = %v", path, err)
 				}
 				text := string(content)
-				if !strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(text, "codegraph init <project-root>") {
-					t.Fatalf("%s native subagent missing CodeGraph guidance when enabled", agentName)
+				if count := strings.Count(text, "<!-- gentle-ai:codegraph-guidance -->"); count != 1 {
+					t.Fatalf("%s guidance count = %d, want 1", fileName, count)
+				}
+
+				source := renderBoundedReviewAsset(adapter.EmbeddedSubAgentsDir() + "/" + fileName)
+				if tc.toolGrant != "" {
+					sourceTools := nativeToolsLineForCodeGraphTest(t, source)
+					wantTools := sourceTools + ", " + tc.toolGrant
+					if tc.agentID == model.AgentKiroIDE {
+						wantTools = strings.TrimSuffix(sourceTools, "]") + `, "` + tc.toolGrant + `"]`
+					}
+					if got := nativeToolsLineForCodeGraphTest(t, text); got != wantTools {
+						t.Fatalf("%s tools = %q, want %q", fileName, got, wantTools)
+					}
+				}
+				for _, grant := range []string{claudeCodeGraphToolGrant, kiroCodeGraphToolGrant} {
+					wantCount := 0
+					if grant == tc.toolGrant {
+						wantCount = 1
+					}
+					if count := strings.Count(text, grant); count != wantCount {
+						t.Fatalf("%s grant %q count = %d, want %d", fileName, grant, count, wantCount)
+					}
+				}
+				if strings.Count(text, "Bash") != strings.Count(source, "Bash") {
+					t.Fatalf("%s CodeGraph grant changed Bash count", fileName)
+				}
+			}
+			if !foundRefuter {
+				t.Fatal("dynamic native asset coverage missing review-refuter.md")
+			}
+
+			second, err := Inject(home, adapter, model.SDDModeSingle, InjectOptions{CodeGraphGuidanceMarkdown: guidance})
+			if err != nil {
+				t.Fatalf("Inject(%s) second error = %v", tc.name, err)
+			}
+			if second.Changed {
+				t.Fatalf("Inject(%s) second changed = true, want idempotent output", tc.name)
+			}
+		})
+	}
+}
+
+func TestInjectNativeSDDSubagentsOmitCodeGraphGuidanceByDefault(t *testing.T) {
+	for _, agentID := range []model.AgentID{model.AgentClaudeCode, model.AgentKiroIDE} {
+		t.Run(string(agentID), func(t *testing.T) {
+			home := t.TempDir()
+			adapter := mustAdapter(t, agentID)
+			if _, err := Inject(home, adapter, model.SDDModeSingle); err != nil {
+				t.Fatalf("Inject(%s) error = %v", agentID, err)
+			}
+
+			for _, fileName := range nativeMarkdownSubAgentFilesForCodeGraphTest(t, adapter) {
+				path := filepath.Join(adapter.SubAgentsDir(home), fileName)
+				content, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("ReadFile(%q) error = %v", path, err)
+				}
+				text := string(content)
+				if strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(text, "gentle-ai codegraph init --cwd <project-root>") {
+					t.Fatalf("%s native subagent unexpectedly contains CodeGraph guidance by default", fileName)
+				}
+				for _, grant := range []string{claudeCodeGraphToolGrant, kiroCodeGraphToolGrant} {
+					if strings.Contains(text, grant) {
+						t.Fatalf("%s native subagent unexpectedly grants %q by default", fileName, grant)
+					}
 				}
 			}
 		})
 	}
 
-	for _, agentName := range []string{"jd-judge-a", "review-risk"} {
-		if !containsString(nativeMarkdownSubAgentsForCodeGraphTest(model.AgentClaudeCode), agentName) {
-			t.Fatalf("native coverage helper missing %s", agentName)
-		}
-	}
-}
-
-func TestInjectNativeSDDSubagentsOmitCodeGraphGuidanceByDefault(t *testing.T) {
-	home := t.TempDir()
-
-	if _, err := Inject(home, claudeAdapter(), model.SDDModeSingle); err != nil {
-		t.Fatalf("Inject(claude) error = %v", err)
-	}
-
-	for _, agentName := range nativeMarkdownSubAgentsForCodeGraphTest(model.AgentClaudeCode) {
-		path := filepath.Join(home, ".claude", "agents", agentName+".md")
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("ReadFile(%q) error = %v", path, err)
-		}
-		text := string(content)
-		if strings.Contains(text, "<!-- gentle-ai:codegraph-guidance -->") || strings.Contains(text, "codegraph init <project-root>") {
-			t.Fatalf("%s native subagent unexpectedly contains CodeGraph guidance by default", agentName)
+	for _, tc := range []struct {
+		agentID model.AgentID
+		prompt  string
+	}{
+		{agentID: model.AgentClaudeCode, prompt: "---\ntools: Read, Grep\n---\nBody\n"},
+		{agentID: model.AgentKiroIDE, prompt: "---\ntools: [\"read\"]\n---\nBody\n"},
+	} {
+		if got := injectCodeGraphToolGrantIntoPrompt(tc.prompt, tc.agentID, ""); got != tc.prompt {
+			t.Fatalf("disabled %s grant changed prompt bytes: got %q, want %q", tc.agentID, got, tc.prompt)
 		}
 	}
 }
@@ -527,7 +655,7 @@ func TestInjectKimiYAMLSubagentsOmitCodeGraphGuidanceByDefault(t *testing.T) {
 			t.Fatalf("ReadFile(%q) error = %v", path, err)
 		}
 		text := string(content)
-		if strings.Contains(text, "  instructions: |-") || strings.Contains(text, "codegraph init <project-root>") {
+		if strings.Contains(text, "  instructions: |-") || strings.Contains(text, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s YAML unexpectedly contains CodeGraph guidance by default", fileName)
 		}
 	}
@@ -552,7 +680,7 @@ func TestInjectKimiYAMLSubagentsRemainControlFilesWhenCodeGraphEnabled(t *testin
 				t.Fatalf("%s YAML missing %q:\n%s", fileName, want, text)
 			}
 		}
-		for _, forbidden := range []string{"  instructions: |-", "<!-- gentle-ai:codegraph-guidance -->", "codegraph init <project-root>"} {
+		for _, forbidden := range []string{"  instructions: |-", "<!-- gentle-ai:codegraph-guidance -->", "gentle-ai codegraph init --cwd <project-root>"} {
 			if strings.Contains(text, forbidden) {
 				t.Fatalf("%s YAML unexpectedly contains %q:\n%s", fileName, forbidden, text)
 			}
@@ -564,7 +692,7 @@ func TestInjectKimiYAMLSubagentsRemainControlFilesWhenCodeGraphEnabled(t *testin
 			t.Fatalf("ReadFile(%q) error = %v", markdownPath, err)
 		}
 		markdownText := string(markdownContent)
-		if !strings.Contains(markdownText, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(markdownText, "codegraph init <project-root>") {
+		if !strings.Contains(markdownText, "<!-- gentle-ai:codegraph-guidance -->") || !strings.Contains(markdownText, "gentle-ai codegraph init --cwd <project-root>") {
 			t.Fatalf("%s referenced Markdown prompt missing CodeGraph guidance when enabled", markdownPath)
 		}
 	}

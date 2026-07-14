@@ -29,7 +29,7 @@ Meta-commands are handled by the orchestrator directly and do not appear in auto
 
 ### Native SDD Dispatcher Guard
 
-Before routing, continuing, applying, verifying, or archiving an SDD change, first determine this session's artifact store. The native dispatcher (`gentle-ai sdd-continue [change] --cwd <repo>` or `gentle-ai sdd-status [change] --cwd <repo> --json --instructions`) reads only OpenSpec file artifacts and always emits `artifactStore: openspec`; it cannot observe Engram-backed changes.
+Before routing, continuing, applying, verifying, or archiving an SDD change, first determine this session's artifact store. The native dispatcher (`bip-ai sdd-continue [change] --cwd <repo>` or `bip-ai sdd-status [change] --cwd <repo> --json --instructions`) reads only OpenSpec file artifacts and always emits `artifactStore: openspec`; it cannot observe Engram-backed changes.
 
 - For `engram`, do NOT invoke the dispatcher. Resolve status from Engram topic keys with `mem_search` followed by `mem_get_observation`.
 - For `openspec` or `hybrid`, use the dispatcher when available and treat its JSON as authoritative over prompt inference.
@@ -139,7 +139,7 @@ When launching `sdd-apply`, always include the resolved `delivery_strategy`, `ch
 
 Read this table before the first SDD/Judgment-Day delegation in a session, cache it, and use the mapped alias only for SDD/Judgment-Day phase agents. If a phase is missing, use `default`. If the assigned model is unavailable, substitute `sonnet` and continue.
 
-The Claude Code session model is controlled by Claude Code itself; Gentle AI does not configure the main orchestrator model. This table applies only to Agent tool calls for SDD/Judgment-Day phase sub-agents, not generic delegation.
+The Claude Code session model is controlled by Claude Code itself; BIP Agent does not configure the main orchestrator model. This table applies only to Agent tool calls for SDD/Judgment-Day phase sub-agents, not generic delegation.
 
 **Mandatory phase model gate:** Agent tool calls for SDD/Judgment-Day phase agents MUST include `model`. Generic/non-SDD delegation MUST NOT use this table; omit `model` unless the user explicitly requested an override.
 
@@ -205,6 +205,16 @@ When launching `sdd-apply` or `sdd-verify`, search for testing capabilities (`sd
 
 When launching `sdd-apply` after prior batches, search for `sdd/{change-name}/apply-progress`. If it exists, tell the sub-agent to read it first, merge new progress into it, and save the combined result. Do not overwrite.
 
+### BIP Blueprint Hand-off (fork-owned)
+
+When resolving the change-name for an SDD change, the orchestrator MUST consider ONLY unconsumed BIP Blueprint hand-offs — `blueprint/{idea-slug}/handoff` observations whose `status` is NOT `consumed` (e.g. `ready-for-sdd`). Never trigger this rule on the mere existence of "any handoff in the project"; a `consumed` or unrelated hand-off is not a candidate — this was the JD-B00 unguarded foreign-scan defect and is now closed.
+
+- **Exactly one** unconsumed hand-off relevant to the current request → the orchestrator MUST set `change-name := handoff.idea_slug` verbatim, including any collision suffix (e.g. `acme-loyalty-app-2`). Do NOT mint a fresh change-name in this case.
+- **Multiple** unconsumed hand-offs exist → the orchestrator MUST ASK the user which idea this change continues, mirroring the ambiguity rule in `skills/_shared/bip-plan-phase-common.md` Section B1 step 4 (never auto-pick between multiple candidate graphs).
+- **None** exist → proceed as a normal SDD change with the user-provided change-name; do NOT scan for or adopt any hand-off.
+
+This keeps the SDD `change-name` and the Blueprint `idea-slug` identical when a hand-off is genuinely being consumed, which is what lets `sdd-propose`/`sdd-spec` resolve the bridge deterministically by change-name (`blueprint/{change-name}/handoff`) without scanning for a foreign-slug handoff. `sdd-propose` flips a consumed hand-off's `status` to `consumed` once it has read it (see `sdd-propose/SKILL.md`), which removes it from future unconsumed scans and keeps this rule from re-triggering on stale hand-offs.
+
 ### Topic Keys
 
 | Artifact        | Topic Key                          |
@@ -219,6 +229,7 @@ When launching `sdd-apply` after prior batches, search for `sdd/{change-name}/ap
 | Verify report   | `sdd/{change-name}/verify-report`  |
 | Archive report  | `sdd/{change-name}/archive-report` |
 | DAG state       | `sdd/{change-name}/state`          |
+| BIP Blueprint hand-off (fork-owned) | `blueprint/{idea-slug}/handoff` (`idea-slug` == `change-name` after hand-off) |
 
 Sub-agents retrieve full Engram content in two steps: `mem_search(query: "{topic_key}", project: "{project}")`, then `mem_get_observation(id)`.
 

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 // runtimeGOOS and syncDirFn are package-level vars so tests can override them
@@ -33,6 +35,11 @@ var syncDirFn = func(dir string) error {
 }
 
 const maxAtomicFileSize = 16 << 20
+
+// tmpFilePattern is the os.CreateTemp pattern used for the atomic-write
+// scratch file. It is sourced from brand.CLIName (not hardcoded) so the
+// temp-file identity stays in lockstep with the BIP Agent brand chokepoint.
+const tmpFilePattern = "." + brand.CLIName + "-*.tmp"
 
 type WriteResult struct {
 	Changed bool
@@ -61,7 +68,7 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 		return WriteResult{}, err
 	}
 
-	tmp, err := os.CreateTemp(dir, ".gentle-ai-*.tmp")
+	tmp, err := os.CreateTemp(dir, tmpFilePattern)
 	if err != nil {
 		return WriteResult{}, fmt.Errorf("create temp file for %q: %w", path, err)
 	}

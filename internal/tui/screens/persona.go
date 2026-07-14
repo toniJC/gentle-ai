@@ -3,19 +3,19 @@ package screens
 import (
 	"strings"
 
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 	"github.com/gentleman-programming/gentle-ai/internal/model"
 	"github.com/gentleman-programming/gentle-ai/internal/tui/styles"
 )
 
 func PersonaOptions() []model.PersonaID {
-	return []model.PersonaID{model.PersonaGentleman, model.PersonaGentlemanNeutralArtifacts, model.PersonaNeutral, model.PersonaCustom}
+	return []model.PersonaID{model.PersonaBipper, model.PersonaNeutral, model.PersonaCustom}
 }
 
 var personaDescriptions = map[model.PersonaID]string{
-	model.PersonaGentleman:                 "Managed Gentleman persona with teaching-first guidance",
-	model.PersonaGentlemanNeutralArtifacts: "Gentleman conversation with English technical artifacts and comments in context language",
-	model.PersonaNeutral:                   "Managed neutral persona with the same guidance and less regional tone",
-	model.PersonaCustom:                    "Do not install a managed persona; choose themes/logo on the next screens",
+	model.PersonaBipper:  "Managed Bipper persona: direct, exacting senior-architect tone, no condescension",
+	model.PersonaNeutral: "Managed neutral persona with the same guidance and less regional tone",
+	model.PersonaCustom:  "Do not install a managed persona; choose themes/logo on the next screens",
 }
 
 func RenderPersona(selected model.PersonaID, cursor int) string {
@@ -23,7 +23,7 @@ func RenderPersona(selected model.PersonaID, cursor int) string {
 
 	b.WriteString(styles.TitleStyle.Render("Choose your Persona"))
 	b.WriteString("\n\n")
-	b.WriteString(styles.SubtextStyle.Render("Your own Gentleman! teaches before it solves."))
+	b.WriteString(styles.SubtextStyle.Render("Your own " + brand.DisplayName + "! teaches before it solves."))
 	b.WriteString("\n\n")
 
 	for idx, persona := range PersonaOptions() {

@@ -24,18 +24,18 @@ type claudeTheme struct {
 	Overrides map[string]string `json:"overrides"`
 }
 
-var gentlemanClaudeTheme = claudeTheme{
-	Name: "Gentleman",
+var bipClaudeTheme = claudeTheme{
+	Name: "BIP Agent",
 	Base: "dark",
 	Overrides: map[string]string{
 		"diffAdded":                 "#3F4A2D",
 		"diffRemoved":               "#5C3838",
 		"diffAddedWord":             "#76946A",
 		"diffRemovedWord":           "#C34043",
-		"chromeYellow":              "#DCA561",
-		"briefLabelYou":             "#DCA561",
-		"rainbow_yellow":            "#DCA561",
-		"yellow_FOR_SUBAGENTS_ONLY": "#DCA561",
+		"chromeYellow":              "#DA291C",
+		"briefLabelYou":             "#DA291C",
+		"rainbow_yellow":            "#DA291C",
+		"yellow_FOR_SUBAGENTS_ONLY": "#DA291C",
 	},
 }
 
@@ -58,8 +58,8 @@ func InjectClaudeTheme(homeDir string, adapter agents.Adapter) (InjectionResult,
 		return InjectionResult{}, nil
 	}
 
-	themePath := filepath.Join(homeDir, ".claude", "themes", "gentleman.json")
-	content, err := json.MarshalIndent(gentlemanClaudeTheme, "", "  ")
+	themePath := filepath.Join(homeDir, ".claude", "themes", "bip.json")
+	content, err := json.MarshalIndent(bipClaudeTheme, "", "  ")
 	if err != nil {
 		return InjectionResult{}, err
 	}

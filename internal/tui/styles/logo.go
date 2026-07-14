@@ -6,56 +6,46 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// logoLines contains the ASCII art for the Gentle-AI neon rose logo.
-var logoLines = []string{
-	"             ⣠⣾⣷⣶⣦⣤⣤⣄⣠⣄⣀  ⢀⣀⣀",
-	"          ⢀⣴⣿⣿⠿⣋⣭⣭⣯⣭⣍⣭⣿⣟⠛⠛⠿⠿⣿⣷⣄",
-	"      ⢀⣴⣾⡟⢻⣿⡟⠁⣼⣿⠏⣵⢻⣿⣻⣿⣿⢿⡻⣿⣿⣶⡌⢿⣿⣷⣦⣤⡄",
-	"   ⣤⣶⣾⣿⣿⠏ ⠈⢿⣄ ⢹⣏⠠⠟⣾⣿⣿⣿⣿⣿⠷⣏⣼⠟⢡⣿⡟⠋⢻⣿⣿⡄",
-	"   ⠈⣿⣿⣿⣿⡆   ⣽⢧⡘⠈⠳⣦⣍⠛⠛⢦⣉⣴⣛⣫⣭⣴⡟⠋  ⣾⣿⣿⡿",
-	"   ⢀⠹⣿⣿⣿⣷⣤⡄ ⠋ ⠙⢆ ⣠⠴⠟⠛⣛⣛⣛⠟⠋⠁⠺⡇ ⣀⣴⣿⣿⡟⠁",
-	"   ⠈⣀⠈⠛⠷⠿⣿⣿⣷⣤⣀ ⢠⠋   ⠈⠉⠉    ⣠⣴⣥⠾⠛⠉⣰⣿⣷",
-	"          ⠹⣯⣝⠛⠛⠷⢶⣤⣤⣀   ⢀⡠⠖⠋⠉⢉⣀⣀⣴⣾⣿⠿⠟⠃ ⠠⠦",
-	"⠁       ⠖  ⠘⠻⢿⣦⣄⡀  ⠉⠛⢦⠠⢊⠤⠴⢒⣛⣛⣩⣽⡿⠟⠁⢀⡀",
-	"⠲⠶⣦⠴⠶⠶⠶⠶⡶⠶⢶⣤⣄⡀⠨⠭⠽⠟⣓⢦⣀⠈⢇⡥⠖⠛⠋⠉⠉⠉    ⠈  ⢠⡤",
-	"  ⠈⢷ ⠐⠂⢤⣽⣄ ⠰⡎⠙⠳⣄⡀ ⠈⢣⠘⢦⠋⣀⡬⠟⠛⠛⠉⢀⣀⣀⣠⡤⠄⠃",
-	"   ⠈⢳⣀⡒⠉⠉⣉⠙⡲⣽⣄ ⣏⠳⡄ ⠘⡇ ⡾⠁ ⢀⡤⠖⣻⣿⡏⢡⡎ ⠰⠄",
-	"     ⠛⠻⢦⣄⣉⡁⣀⣀⣈⣙⣺⣌⡇⢠⢀⡇⡾  ⣴⣿⡷⠊ ⢲⣠⠟",
-	"          ⠈⠉    ⠈⠳⡄⣸⢱⠇⢀⣰⣯⣭⣥⠭⠾⠛⠃",
-	"                  ⡷⠡⡯⢖⠉   ⢠⠤",
-	"                ⡠⢊⡴⠤⠂⠃ ⠒",
-	"             ⢀⡴⢪⠔⣉⠔⠋",
-	"               ⠐⠈",
+// bipArt and agentArt hold the two halves of the welcome-screen banner
+// spelling "BIP AGENT" in an ANSI-shadow block font. They are rendered
+// side by side on each row so that "BIP" carries the BIP navy primary and
+// "AGENT" the BIP red accent (design v2 §8 / spec R4). Both slices MUST
+// have the same number of rows.
+var bipArt = []string{
+	"██████╗ ██╗██████╗ ",
+	"██╔══██╗██║██╔══██╗",
+	"██████╔╝██║██████╔╝",
+	"██╔══██╗██║██╔═══╝ ",
+	"██████╔╝██║██║     ",
+	"╚═════╝ ╚═╝╚═╝     ",
 }
 
-// gradientColors defines the top-to-bottom gradient for the logo.
-// Distributed across rows: neon rose → lavender → blue → teal → green.
-var gradientColors = []lipgloss.Color{
-	ColorMauve,    // band 1
-	ColorLavender, // band 2
-	ColorBlue,     // band 3
-	ColorTeal,     // band 4
-	ColorGreen,    // band 5
+var agentArt = []string{
+	" █████╗  ██████╗ ███████╗███╗   ██╗████████╗",
+	"██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝",
+	"███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║   ",
+	"██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║   ",
+	"██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║   ",
+	"╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝   ",
 }
 
-// RenderLogo returns the ASCII logo with a top-to-bottom gradient.
+// RenderLogo returns the "BIP AGENT" ASCII banner with "BIP" in the BIP navy
+// primary and "AGENT" in the BIP red accent.
 func RenderLogo() string {
-	total := len(logoLines)
-	if total == 0 {
+	rows := len(bipArt)
+	if rows == 0 || len(agentArt) != rows {
 		return ""
 	}
 
-	bands := len(gradientColors)
-	var b strings.Builder
+	navy := lipgloss.NewStyle().Foreground(ColorBIPNavyBright)
+	red := lipgloss.NewStyle().Foreground(ColorBIPRed)
 
-	for i, line := range logoLines {
-		bandIdx := (i * bands) / total
-		if bandIdx >= bands {
-			bandIdx = bands - 1
-		}
-		style := lipgloss.NewStyle().Foreground(gradientColors[bandIdx])
-		b.WriteString(style.Render(line))
-		if i < total-1 {
+	var b strings.Builder
+	for i := 0; i < rows; i++ {
+		b.WriteString(navy.Render(bipArt[i]))
+		b.WriteByte(' ')
+		b.WriteString(red.Render(agentArt[i]))
+		if i < rows-1 {
 			b.WriteByte('\n')
 		}
 	}

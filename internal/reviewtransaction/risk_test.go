@@ -1,6 +1,12 @@
 package reviewtransaction
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"math"
+	"reflect"
+	"testing"
+)
 
 func TestClassifyRiskUsesDeterministicFirstMatch(t *testing.T) {
 	tests := []struct {
@@ -17,12 +23,12 @@ func TestClassifyRiskUsesDeterministicFirstMatch(t *testing.T) {
 		{name: "permissions signal is high", input: RiskInput{Signals: []RiskSignal{SignalPermissions}}, want: RiskHigh},
 		{name: "shell process signal is high", input: RiskInput{Signals: []RiskSignal{SignalShellProcess}}, want: RiskHigh},
 		{
-			name: "more than 400 lines is high before trivial",
+			name: "generated golden does not raise authored risk",
 			input: RiskInput{
 				OnlyNonExecutableChanges: true,
-				Stats:                    []DiffStat{{Path: "docs/generated.md", Additions: 401, Generated: true}},
+				Stats:                    []DiffStat{{Path: "testdata/golden/rendered.golden", Additions: 401, Generated: true}},
 			},
-			want: RiskHigh,
+			want: RiskLow,
 		},
 		{
 			name:  "exactly 400 non executable lines is low",
@@ -64,5 +70,111 @@ func TestCountChangedLinesHasOneCrossAdapterRule(t *testing.T) {
 	}
 	if _, err := CountChangedLines([]DiffStat{{Path: "same.go", Additions: 1}, {Path: "same.go", Deletions: 1}}); err == nil {
 		t.Fatal("CountChangedLines() accepted duplicate logical paths")
+	}
+}
+
+func TestConfigurationReviewPathRecognizesDotEnvVariants(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{path: ".env", want: true},
+		{path: "config/.env.production", want: true},
+		{path: "config/env.example", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			if got := isConfigurationReviewPath(tt.path); got != tt.want {
+				t.Fatalf("isConfigurationReviewPath(%q) = %t, want %t", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeriveSemanticRiskSignalsRecognizesEligibleServiceTokenPaths(t *testing.T) {
+	tests := []struct {
+		name  string
+		stats []DiffStat
+		want  []RiskSignal
+	}{
+		{name: "underscore Go source", stats: []DiffStat{{Path: "internal/identity/service_token.go", Additions: 1}}, want: []RiskSignal{SignalAuth}},
+		{name: "hyphen TypeScript source", stats: []DiffStat{{Path: "internal/identity/service-token.ts", Additions: 1}}, want: []RiskSignal{SignalAuth}},
+		{name: "configuration path", stats: []DiffStat{{Path: "config/service-token.yaml", Additions: 1}}, want: []RiskSignal{SignalAuth}},
+		{name: "deletion-only source", stats: []DiffStat{{Path: "internal/identity/service-token.ts", Deletions: 1}}, want: []RiskSignal{SignalAuth}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deriveSemanticRiskSignals(tt.stats); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("deriveSemanticRiskSignals() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeriveSemanticRiskSignalsRejectsIneligibleAndAmbiguousPaths(t *testing.T) {
+	tests := []struct {
+		name string
+		stat DiffStat
+	}{
+		{name: "joined token", stat: DiffStat{Path: "internal/identity/servicetoken.go", Additions: 1}},
+		{name: "cross segment token", stat: DiffStat{Path: "internal/service/token.go", Additions: 1}},
+		{name: "zero change", stat: DiffStat{Path: "internal/identity/service-token.ts"}},
+		{name: "binary", stat: DiffStat{Path: "internal/identity/service-token.ts", Additions: 1, Binary: true}},
+		{name: "mode only", stat: DiffStat{Path: "internal/identity/service-token.ts", Additions: 1, ModeOnly: true}},
+		{name: "generated golden", stat: DiffStat{Path: "testdata/golden/service-token.golden", Additions: 1, Generated: true}},
+		{name: "fixture", stat: DiffStat{Path: "fixtures/service-token.ts", Additions: 1}},
+		{name: "testdata", stat: DiffStat{Path: "testdata/service-token.ts", Additions: 1}},
+		{name: "requirements prose", stat: DiffStat{Path: "service-token-requirements.txt", Additions: 1}},
+		{name: "CMake prose", stat: DiffStat{Path: "service-token-CMakeLists.txt", Additions: 1}},
+		{name: "executable MDX", stat: DiffStat{Path: "service-token.mdx", Additions: 1}},
+		{name: "README shell", stat: DiffStat{Path: "README-service-token.sh", Additions: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deriveSemanticRiskSignals([]DiffStat{tt.stat}); len(got) != 0 {
+				t.Fatalf("deriveSemanticRiskSignals() = %v, want no signals", got)
+			}
+		})
+	}
+}
+
+func TestClassifySnapshotRiskDerivesAuthAfterCountingCanonicalStats(t *testing.T) {
+	repo := initSnapshotRepo(t)
+	writeSnapshotFile(t, repo, "neutral/service-token.ts", "export const token = 'candidate'\n")
+	snapshot, err := (SnapshotBuilder{Repo: repo}).Build(context.Background(), Target{Kind: TargetCurrentChanges, IntendedUntracked: []string{"neutral/service-token.ts"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	risk, lines, err := (SnapshotBuilder{Repo: repo}).ClassifySnapshotRisk(context.Background(), snapshot)
+	if err != nil || risk != RiskHigh || lines >= LargeChangeLines {
+		t.Fatalf("ClassifySnapshotRisk() = %q, %d, %v; want high below %d lines", risk, lines, err, LargeChangeLines)
+	}
+}
+
+func TestClassifySnapshotRiskRejectsMalformedStatsBeforeSemanticDerivation(t *testing.T) {
+	if _, err := CountChangedLines([]DiffStat{{Path: "neutral/../service-token.ts", Additions: 1}}); err == nil {
+		t.Fatal("CountChangedLines() accepted noncanonical path")
+	}
+}
+
+func TestCorrectionBudgetBoundaries(t *testing.T) {
+	tests := []struct {
+		original int
+		want     int
+	}{
+		{original: 0, want: 0}, {original: 1, want: 1}, {original: 2, want: 1},
+		{original: 196, want: 98}, {original: 399, want: 200}, {original: 400, want: 200},
+		{original: 401, want: 200}, {original: 867, want: 200}, {original: math.MaxInt, want: 200},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%d original lines", tt.original), func(t *testing.T) {
+			got, err := CorrectionBudget(tt.original)
+			if err != nil || got != tt.want {
+				t.Fatalf("CorrectionBudget(%d) = %d, %v; want %d", tt.original, got, err, tt.want)
+			}
+		})
+	}
+	if _, err := CorrectionBudget(-1); err == nil {
+		t.Fatal("CorrectionBudget() accepted negative original lines")
 	}
 }

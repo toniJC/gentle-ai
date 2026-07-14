@@ -5,7 +5,29 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
+
+// TestModelVariantsPluginUsesBrandDataDirCachePath verifies the embedded
+// OpenCode model-variants plugin (a TS literal that cannot import the Go
+// brand package) targets brand.DataDir's cache path and never the legacy
+// .gentle-ai path. Go reads this same cache at internal/opencode/models.go
+// DefaultVariantsCachePath — both must move together or the plugin cache
+// breaks (design v2 §7).
+func TestModelVariantsPluginUsesBrandDataDirCachePath(t *testing.T) {
+	content := MustRead("opencode/plugins/model-variants.ts")
+	wantPath := "\"" + brand.DataDir + "\", \"cache\""
+	if !strings.Contains(content, wantPath) {
+		t.Errorf("model-variants.ts must join(homedir(), %s), got:\n%s", wantPath, content)
+	}
+	if strings.Contains(content, ".gentle-ai") {
+		t.Errorf("model-variants.ts must not reference legacy .gentle-ai path")
+	}
+	if !strings.Contains(content, "brand.DataDir") {
+		t.Errorf("model-variants.ts should carry a guard-note comment referencing brand.DataDir as the source of truth")
+	}
+}
 
 func TestOrchestratorsRequireNonSkippableGeneralDelegationTriggers(t *testing.T) {
 	paths := []string{
@@ -16,7 +38,7 @@ func TestOrchestratorsRequireNonSkippableGeneralDelegationTriggers(t *testing.T)
 	requiredControls := []string{
 		"Mandatory Delegation Triggers",
 		"non-skippable hard gates",
-		"TOTALMENTE obligatorio",
+		"fully mandatory",
 		"4-file rule",
 		"Multi-file write rule",
 		"Lifecycle receipt rule",
@@ -45,10 +67,15 @@ func TestOrchestratorsRequireNonSkippableGeneralDelegationTriggers(t *testing.T)
 
 		lifecycleLine := markdownLineContaining(triggerSection, "**Lifecycle receipt rule**")
 		if !lineContainsAll(
-			"before commit, push, PR, or release",
+			"before commit",
+			"stage every reviewed path",
+			"without changing content or mode",
+			"bip-ai review validate --gate pre-commit --cwd <repo>",
+			"before push, PR, or release",
 			"content-bound receipt",
-			"`review-validate`",
-			"never launch a lens",
+			"bip-ai review validate --gate <gate> --cwd <repo>",
+			"facade discover authority and artifacts",
+			"launch a lens",
 			"Judgment Day",
 			"new budget at the gate",
 		)(lifecycleLine) {
@@ -327,6 +354,31 @@ func TestAllEmbeddedAssetsAreReadable(t *testing.T) {
 				t.Fatalf("Read(%q) content is suspiciously short (%d bytes) — possible stub", path, len(content))
 			}
 		})
+	}
+}
+
+func TestSDDVerifyAuthorityPreflightDenialEnvelopeContract(t *testing.T) {
+	const denialFields = `authority_only_failure: true
+missing_review_authority: true
+substantive_failure: false
+command_failed: false
+observed_authority_revision: sha256:{observed-authority-revision}`
+
+	for _, path := range []string{
+		"skills/sdd-verify/SKILL.md",
+		"skills/sdd-verify/references/report-format.md",
+	} {
+		content := MustRead(path)
+		for _, want := range []string{
+			denialFields,
+			"test_exit_code: 125",
+			"build_exit_code: 125",
+			"must not be executed",
+		} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("%s missing authority-preflight denial contract %q", path, want)
+			}
+		}
 	}
 }
 
@@ -1169,9 +1221,9 @@ func TestEmbeddedAssetCount(t *testing.T) {
 		}
 	}
 
-	// We expect 23 skill directories (10 SDD + judgment-day + 6 foundation + 4 sustainable-review + hermes-ephemeral-delegation + _shared).
-	if skillDirs != 23 {
-		t.Fatalf("expected 23 skill directories, got %d", skillDirs)
+	// We expect 37 skill directories (10 SDD + judgment-day + 6 foundation + 4 sustainable-review + hermes-ephemeral-delegation + _shared + 6 bip-plan-* phase1-discovery + 6 bip-plan-* phase2-definition + bip-plan-epics-stories phase3-breakdown + bip-plan-intake bridge).
+	if skillDirs != 37 {
+		t.Fatalf("expected 37 skill directories, got %d", skillDirs)
 	}
 
 	// Verify each skill directory has a SKILL.md.
@@ -1604,12 +1656,17 @@ func boundedReviewRoutingProblems(content string) []string {
 		{
 			label: "Lifecycle receipt rule",
 			matcher: lineContainsAll(
-				"before commit, push, PR, or release",
+				"before commit",
+				"before push, PR, or release",
 				"content-bound receipt",
-				"`review-validate`",
+				"bip-ai review validate --gate pre-commit --cwd <repo>",
+				"bip-ai review validate --gate <gate> --cwd <repo>",
+				"facade discover authority and artifacts",
 				"never launch a lens",
 				"Judgment Day",
 				"new budget at the gate",
+				"stage every reviewed path",
+				"without changing content or mode",
 			),
 			contract: "must validate the content-bound receipt without launching a lens, Judgment Day, or a new budget",
 		},

@@ -9,14 +9,29 @@ import (
 	"time"
 
 	"github.com/gentleman-programming/gentle-ai/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
+
+// TestBackupRootDirUsesBrandDataDir verifies backupRootDir resolves under
+// brand.DataDir and never under the legacy .gentle-ai path.
+func TestBackupRootDirUsesBrandDataDir(t *testing.T) {
+	home := "/home/user"
+	got := backupRootDir(home)
+	want := home + "/" + brand.DataDir + "/backups"
+	if got != want {
+		t.Errorf("backupRootDir() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, ".gentle-ai") {
+		t.Errorf("backupRootDir() = %q must not contain .gentle-ai", got)
+	}
+}
 
 // setupRestoreHome creates a temporary home dir with N backup manifests.
 // Returns the home dir path. Manifests are created with predictable IDs.
 func setupRestoreHome(t *testing.T, count int) string {
 	t.Helper()
 	home := t.TempDir()
-	backupRoot := filepath.Join(home, ".gentle-ai", "backups")
+	backupRoot := filepath.Join(home, brand.DataDir, "backups")
 
 	for i := 0; i < count; i++ {
 		id := fmt.Sprintf("backup-%03d", i)

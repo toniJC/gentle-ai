@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/internal/brand"
 )
 
 const fixtureJSON = `{
@@ -372,17 +374,34 @@ func TestModel_EffortLevels(t *testing.T) {
 	}
 }
 
+func TestReviewPhasesCompleteRuntimeSet(t *testing.T) {
+	want := []string{
+		"review-risk",
+		"review-readability",
+		"review-reliability",
+		"review-resilience",
+		"review-refuter",
+	}
+	if got := ReviewPhases(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ReviewPhases() = %v, want %v", got, want)
+	}
+
+	configurable := ConfigurableAgentPhases()
+	if got := configurable[len(configurable)-len(want):]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ConfigurableAgentPhases() review suffix = %v, want %v", got, want)
+	}
+}
+
 func TestDefaultVariantsCachePath(t *testing.T) {
 	got := DefaultVariantsCachePath()
 	if got == "" {
 		t.Fatal("DefaultVariantsCachePath() returned empty string")
 	}
-	if !strings.HasSuffix(got, filepath.Join(".gentle-ai", "cache", "model-variants.json")) {
-		t.Fatalf("expected path suffix .gentle-ai/cache/model-variants.json, got %q", got)
+	if !strings.HasSuffix(got, filepath.Join(brand.DataDir, "cache", "model-variants.json")) {
+		t.Fatalf("expected path suffix %s/cache/model-variants.json, got %q", brand.DataDir, got)
 	}
-	legacy := filepath.Join(".cache", "gentle-ai")
-	if strings.Contains(got, legacy) {
-		t.Fatalf("path must not contain legacy %s, got %q", legacy, got)
+	if strings.Contains(got, ".gentle-ai") {
+		t.Fatalf("path must not contain legacy .gentle-ai, got %q", got)
 	}
 }
 
