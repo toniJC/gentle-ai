@@ -43,7 +43,10 @@ Read the press release and FAQ back to the client for confirmation or edits, the
 
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-prfaq`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save artifact as `blueprint/{idea-slug}/bip-plan-prfaq`.
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode.
 - **none**: Return the PRFAQ in conversation only.
 

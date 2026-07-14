@@ -90,9 +90,46 @@ unmapped_inputs:
   - <input that did not map to a capability/requirement/scenario>
 ```
 
+### Step 8: Write the handoff bridge and retire the index
+
+This is the join point between the client-facing planning skills and the SDD engineering pipeline. After Step 7 persists cleanly:
+
+1. Save a `handoff` observation at `blueprint/{idea-slug}/handoff` with this shape:
+   ```
+   idea_slug:    <the frozen idea-slug>
+   change_name:  <== idea_slug, verbatim>
+   display_name: <current mutable display_name from the index>
+   status:       ready-for-sdd
+   created_at:   <ISO8601>
+   artifact_keys:
+     - blueprint/{idea-slug}/index
+     - blueprint/{idea-slug}/bip-plan-onboard
+     - blueprint/{idea-slug}/bip-plan-brief
+     - blueprint/{idea-slug}/bip-plan-prfaq
+     - blueprint/{idea-slug}/bip-plan-research-market
+     - blueprint/{idea-slug}/bip-plan-research-domain
+     - blueprint/{idea-slug}/bip-plan-research-technical
+     - blueprint/{idea-slug}/bip-plan-prd
+     - blueprint/{idea-slug}/bip-plan-prd-validate
+     - blueprint/{idea-slug}/bip-plan-ux-flows
+     - blueprint/{idea-slug}/bip-plan-ux-journeys
+     - blueprint/{idea-slug}/bip-plan-ux-validate
+     - blueprint/{idea-slug}/bip-plan-epics-stories
+     - blueprint/{idea-slug}/bip-plan-intake
+   ```
+   `artifact_keys` is DEDUPED — `bip-plan-prd` is listed once even though both `bip-plan-prd-create` and `bip-plan-prd-edit` write it, and list only the artifacts that actually exist for this idea (some phases, like the PRFAQ, may have been skipped as optional).
+2. Flip the `index` observation's `status` from `active` to `handed-off` (upsert `blueprint/{idea-slug}/index` with the new status). This retires the index so future slug-discovery (Section B1 of the shared doc) does not surface it as an active graph.
+
+The SDD engine (`sdd-propose`, `sdd-spec`) reads this `handoff` observation by the SDD `change-name` key — which MUST equal `idea_slug` — to locate and consume the `bip-plan-intake` artifact. See the orchestration rule in `sdd-orchestrator-workflow.md` for how `change-name` is set from `idea_slug` at hand-off time.
+
+**Status lifecycle**: the hand-off is written here with `status: ready-for-sdd`. Once `sdd-propose` reads and consumes it, `sdd-propose` flips its `status` to `consumed` (upsert `blueprint/{idea-slug}/handoff`, same topic_key). Only `ready-for-sdd` (unconsumed) hand-offs are candidates for the orchestrator's change-name adoption rule — a `consumed` hand-off is never scanned or re-adopted.
+
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-intake`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save the artifact as `blueprint/{idea-slug}/bip-plan-intake`, then write the `blueprint/{idea-slug}/handoff` bridge and flip `blueprint/{idea-slug}/index` to `status: handed-off` (Step 8).
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode.
 - **none**: Return the normalized intake in conversation only.
 

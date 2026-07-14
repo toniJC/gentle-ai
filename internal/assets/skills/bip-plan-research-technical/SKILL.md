@@ -45,7 +45,10 @@ Save a `bip-plan-research-technical` artifact containing `integrations`, `techni
 
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-research-technical`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save artifact as `blueprint/{idea-slug}/bip-plan-research-technical`.
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode.
 - **none**: Return the summary in conversation only.
 

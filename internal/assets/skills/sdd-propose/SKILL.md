@@ -45,7 +45,7 @@ From the orchestrator:
 > Follow **Section B** (retrieval) and **Section C** (persistence) from `skills/_shared/sdd-phase-common.md`.
 
 - **engram**: Read `sdd/{change-name}/explore` (optional) and `sdd-init/{project}` (optional). Save artifact as `sdd/{change-name}/proposal`.
-- **engram (BIP Blueprint)**: Also read `sdd/{change-name}/bip-plan-intake` (optional, when present) as pre-shaped planning input for Intent and Capabilities.
+- **engram (BIP Blueprint)**: Resolve intake via the bridge: read `blueprint/{change-name}/handoff` (optional, when present). If present, verify its `idea_slug` equals this `change-name` and consume it as pre-shaped planning input; then read the `bip-plan-intake` key it lists — `blueprint/{change-name}/bip-plan-intake` (optional, when present) — for Intent and Capabilities. After consuming, flip the hand-off's `status` to `consumed` (upsert the same `blueprint/{change-name}/handoff` topic_key) so it is no longer a candidate for the orchestrator's unconsumed-handoff scan. When a handoff was consumed, the drafted proposal artifact MUST include the annotation `Derived from: blueprint/{change-name}/*`. If no `blueprint/{change-name}/handoff` exists, proceed as a normal SDD change; do not scan for a foreign-slug handoff.
 - **openspec**: Read and follow `skills/_shared/openspec-convention.md`.
 - **hybrid**: Follow BOTH conventions — persist to Engram AND write to filesystem. Retrieve dependencies from Engram (primary) with filesystem fallback.
 - **none**: Return result only. Never create or modify project files.

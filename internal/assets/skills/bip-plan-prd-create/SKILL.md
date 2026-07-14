@@ -51,7 +51,10 @@ Once confirmed, save a `bip-plan-prd` artifact containing `problem`, `goals`, `s
 
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-prd`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save artifact as `blueprint/{idea-slug}/bip-plan-prd`.
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode.
 - **none**: Return the PRD in conversation only.
 

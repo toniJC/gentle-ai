@@ -67,7 +67,10 @@ Once every epic has at least one story and every story has at least one GIVEN/WH
 
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-epics-stories`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save artifact as `blueprint/{idea-slug}/bip-plan-epics-stories`.
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode.
 - **none**: Return the breakdown in conversation only.
 

@@ -45,7 +45,10 @@ Save a `bip-plan-research-market` artifact containing `alternatives`, `opportuni
 
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-research-market`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save artifact as `blueprint/{idea-slug}/bip-plan-research-market`.
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode.
 - **none**: Return the summary in conversation only.
 

@@ -51,7 +51,10 @@ Once confirmed, save a `bip-plan-brief` artifact containing `problem`, `goals`, 
 
 ## Persistence Contract
 
-- **engram**: Save artifact as `sdd/{change-name}/bip-plan-brief`.
+> Follow Section B (retrieval + slug-discovery handshake), Section C (persistence),
+> and Section D (envelope) from `skills/_shared/bip-plan-phase-common.md`.
+
+- **engram**: Save artifact as `blueprint/{idea-slug}/bip-plan-brief`.
 - **openspec/hybrid**: Follow `skills/_shared/sdd-phase-common.md` Section C for the active mode; write a durable brief file if the project convention requires it.
 - **none**: Return the brief in conversation only.
 
