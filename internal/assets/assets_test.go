@@ -208,6 +208,7 @@ func TestAllEmbeddedAssetsAreReadable(t *testing.T) {
 		"claude/commands/sdd-onboard.md",
 		"claude/commands/sdd-status.md",
 		"claude/commands/sdd-verify.md",
+		"claude/commands/bip-plan-status.md",
 		"claude/agents/sdd-init.md",
 		"claude/agents/sdd-onboard.md",
 		"claude/agents/review-risk.md",
@@ -231,6 +232,7 @@ func TestAllEmbeddedAssetsAreReadable(t *testing.T) {
 		"opencode/commands/sdd-onboard.md",
 		"opencode/commands/sdd-status.md",
 		"opencode/commands/sdd-verify.md",
+		"opencode/commands/bip-plan-status.md",
 
 		// Gemini agent files
 		"gemini/sdd-orchestrator.md",
@@ -322,6 +324,7 @@ func TestAllEmbeddedAssetsAreReadable(t *testing.T) {
 		"skills/_shared/openspec-convention.md",
 		"skills/_shared/sdd-phase-common.md",
 		"skills/_shared/sdd-status-contract.md",
+		"skills/_shared/bip-plan-status-contract.md",
 
 		// Hermes agent files
 		"hermes/sdd-orchestrator.md",
@@ -403,8 +406,8 @@ func TestOpenCodeEmbeddedAssetLayout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDir(opencode/commands) error = %v", err)
 	}
-	if len(commandEntries) != 12 {
-		t.Fatalf("opencode commands count = %d, want 12", len(commandEntries))
+	if len(commandEntries) != 13 {
+		t.Fatalf("opencode commands count = %d, want 13", len(commandEntries))
 	}
 	wantCommands := map[string]bool{"skill-creator.md": true, "skill-registry.md": true}
 	for _, entry := range commandEntries {
@@ -570,8 +573,8 @@ func TestClaudeEmbeddedAssetLayout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDir(claude/commands) error = %v", err)
 	}
-	if len(commandEntries) != 10 {
-		t.Fatalf("claude commands count = %d, want 10", len(commandEntries))
+	if len(commandEntries) != 11 {
+		t.Fatalf("claude commands count = %d, want 11", len(commandEntries))
 	}
 
 	agentEntries, err := FS.ReadDir("claude/agents")
