@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lib.sh — shared test helpers for gentle-ai E2E tests
 # Sourced by e2e_test.sh; never executed directly.
-set -euo pipefail
+set -uo pipefail
 
 # ---------------------------------------------------------------------------
 # Colors
